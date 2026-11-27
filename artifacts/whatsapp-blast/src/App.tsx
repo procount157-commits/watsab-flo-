@@ -177,6 +177,13 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** The wash panel is for car-wash accounts only; any other account goes back to its dashboard. */
+function WashOnly() {
+  const { user } = useAuth();
+  if (user?.vertical !== "carwash") return <Redirect to="/dashboard" />;
+  return <CarwashPanel />;
+}
+
 /** A car-wash account lands on its own panel; everyone else on the dashboard. */
 function DashboardOrWash() {
   const { user } = useAuth();
@@ -190,7 +197,7 @@ function AuthenticatedRoutes() {
       <Layout>
         <Switch>
           <Route path="/dashboard"      component={DashboardOrWash} />
-          <Route path="/carwash/app"    component={CarwashPanel} />
+          <Route path="/carwash/app"    component={WashOnly} />
           <Route path="/connect"        component={Connect} />
           <Route path="/contacts"       component={ContactsList} />
           <Route path="/contacts/:id"   component={ContactDetail} />

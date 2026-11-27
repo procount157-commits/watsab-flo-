@@ -10,7 +10,10 @@ const NAVY = "#0b1f3a", AQUA = "#19b3e6";
 
 export default function CarwashLanding() {
   const [, navigate] = useLocation();
-  const { user, login, register } = useAuth();
+  const { user, login, register, logout } = useAuth();
+  // Only a car-wash account counts as signed in here; any other account signs
+  // up or in with the wash's own number, and is never turned into a wash.
+  const washUser = user?.vertical === "carwash" ? user : null;
   const [mode, setMode] = useState<"register" | "login">("register");
   const [shop, setShop] = useState(""), [phone, setPhone] = useState(""), [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,6 +29,7 @@ export default function CarwashLanding() {
     if (mode === "register" && password.length < 6) { toast.error("كلمة المرور 6 أحرف على الأقل"); return; }
     setBusy(true);
     try {
+      if (user && !washUser) await logout();
       if (mode === "register") await register(phone.trim(), password, shop.trim() || undefined, undefined, "carwash");
       else await login(phone.trim(), password);
       navigate("/carwash/app");
@@ -50,7 +54,7 @@ export default function CarwashLanding() {
           <img src="/carwash-icon-192.png" alt="" className="w-10 h-10 rounded-xl" />
           <span className="text-lg font-extrabold">Flow Car Wash</span>
         </div>
-        {user ? (
+        {washUser ? (
           <button onClick={() => navigate("/carwash/app")} className="rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold">لوحة المغسلة</button>
         ) : (
           <button onClick={() => setMode(mode === "login" ? "register" : "login")} className="rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold">{mode === "login" ? "حساب جديد" : "دخول"}</button>
@@ -74,7 +78,7 @@ export default function CarwashLanding() {
         </section>
 
         <section className="rounded-3xl bg-white p-6 text-slate-900 shadow-2xl sm:p-8">
-          {user ? (
+          {washUser ? (
             <div className="space-y-4 text-center">
               <p className="text-xl font-bold">أنت مسجّل الدخول</p>
               <button onClick={() => navigate("/carwash/app")} className="w-full rounded-xl py-4 text-lg font-bold text-white" style={{ background: NAVY }}>افتح لوحة المغسلة</button>
@@ -94,7 +98,8 @@ export default function CarwashLanding() {
                 {mode === "register" ? "عندك حساب؟ " : "مغسلة جديدة؟ "}
                 <button type="button" onClick={() => setMode(mode === "register" ? "login" : "register")} className="font-bold" style={{ color: NAVY }}>{mode === "register" ? "سجّل الدخول" : "أنشئ حساباً"}</button>
               </p>
-              <p className="text-xs text-slate-400">بعد التسجيل تربط واتساب المغسلة مرة واحدة، ثم تفتح رابط الاستقبال على الآيباد.</p>
+              <p className="text-xs text-slate-400">سجّل برقم خاص بالمغسلة. بعد التسجيل تربط واتساب المغسلة مرة واحدة، ثم تفتح رابط البائع على الآيباد.</p>
+              {user && !washUser && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">أنت داخل الآن بحساب Flow Hub آخر. المتابعة هنا تخرجك منه وتفتح حساب المغسلة برقمها، ولا يظهر شيء من المغسلة في حسابك الآخر.</p>}
             </form>
           )}
         </section>

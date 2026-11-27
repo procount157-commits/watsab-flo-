@@ -120,6 +120,13 @@ carwashPublicRouter.post("/w/invite/:code", async (req, res) => {
 // ── The owner's panel ───────────────────────────────────────────────
 const router = Router();
 router.use(requireAuth);
+// The panel belongs to car-wash accounts alone: an account from the main
+// entrance never sees it, and no wash is ever made for it.
+router.use(async (req, res, next) => {
+  const v = (await db.execute<{ vertical: string | null }>(sql`SELECT vertical FROM users WHERE id = ${req.session.userId!}`)).rows[0]?.vertical;
+  if (v !== "carwash") return res.status(403).json({ error: "هذا القسم لحسابات المغاسل فقط" });
+  next();
+});
 
 function view(shop: Awaited<ReturnType<typeof getShop>>) {
   return { ...shop, kiosk_url: kioskUrl(shop), join_url: joinUrl(shop) };
