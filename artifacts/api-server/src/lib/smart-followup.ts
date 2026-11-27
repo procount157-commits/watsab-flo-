@@ -135,7 +135,8 @@ export const SERVICE_VOICE = [
 
 /** Phrases the owner refused by name (2026-10-22: «هلا وغلا غير مقبولة»). */
 export const BANNED_PHRASES = /هلا\s*و\s*غلا|هلا\s*وغلا|حبيت\s*أطم[ّ]?ن|حبيت\s*اطم[ّ]?ن/;
-const ENDEARMENT = /حبيبت|حبيبي|حبيبة|صاحبت|صاحبتي|قلبي|عمري|روحي|حياتي|يا ?قمر|يا ?عسل|غناتي|يا ?بعد|عيوني|يا ?روح/;
+// «حبيتي» نداءً («مساء الخير، حبيتي شو تبحثين عنه؟» — عيّنة فلوريت ٢٧ نوفمبر) تُقرأ تحبّباً؛ «إذا حبيتي» فعلٌ بمعنى أعجبك، فتبقى.
+const ENDEARMENT = /حبيبت|حبيبي|حبيبة|صاحبت|صاحبتي|قلبي|عمري|روحي|حياتي|يا ?قمر|يا ?عسل|غناتي|يا ?بعد|عيوني|يا ?روح|(?<!(?:إذا|اذا|لو|ما|ان|إن)\s+)حبيتي(?!ن)/;
 export const MONEY = /سعر|أسعار|اسعار|درهم|د\.إ|aed|dhs|خصم|تخفيض|عرض|عروض|وزن|جرام|غرام|عيار|مصنعية|قيراط/i;
 
 /** What the service style must never carry. Pure, so it is tested. */
@@ -258,6 +259,7 @@ export function salesIssues(text: string, site = shopSite(), lang: "ar" | "en" =
   if (lang === "ar" && /[A-Za-z]{3,}/.test(withoutSite)) out.push("فيها كلام بالإنجليزية والزبونة تُكتب لها بالعربية");
   return out;
 }
+
 
 /** The angle for a rung on any ladder: the last angle is always the farewell. Pure. */
 export const angleFor = (rung: number, rungs: number, vertical?: string | null, style?: string | null) => {
@@ -549,7 +551,9 @@ async function candidates(userId: number, scope: "spoke" | "all", days = 30): Pr
     HAVING ${scope === "all" ? sql`true` : sql`max(created_at) FILTER (WHERE NOT from_me) > now() - make_interval(days => ${days})`}
        AND max(created_at) FILTER (WHERE from_me) > coalesce(max(created_at) FILTER (WHERE NOT from_me), '-infinity')
        AND max(created_at) < now() - interval '1 hour'
-    ORDER BY max(created_at) DESC
+    -- القادمون من الإعلانات في آخر أسبوعين أولاً (المالك، ٢٧ نوفمبر): لهم دفعت المحل، وهم أقرب للشراء.
+    ORDER BY (phone IN (SELECT ls.phone FROM lead_sources ls WHERE ls.user_id = ${userId} AND ls.source = 'ad' AND ls.first_seen_at > now() - interval '14 days')) DESC,
+             max(created_at) DESC
     LIMIT 300`);
   return (r.rows as Array<{ phone: string }>).map((x) => x.phone);
 }
