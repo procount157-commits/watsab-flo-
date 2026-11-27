@@ -13,6 +13,7 @@ import {
   getShop, updateShop, rotateKiosk, shopByToken, checkIn, joinByInvite, inviteInfo, stats,
   kioskUrl, inviteUrl, offerOnVisit, cleanPhone, DEFAULT_TEMPLATES,
   shopByJoinToken, joinBySignup, joinUrl, rotateJoin, createCampaign, setCouponActive, bestCoupon, fmtDay,
+  loyaltyOf, cardInfo, cardUrl, sendCard, loyaltyBoard, tierOf, stampsNeeded,
 } from "../lib/carwash/core";
 
 // ── A small fixed-window limiter, per IP and key ────────────────────
@@ -57,10 +58,12 @@ carwashPublicRouter.post("/w/kiosk/:token/lookup", async (req, res) => {
   if (!shop) return res.status(404).json({ error: "الرابط غير صحيح أو تغيّر" });
   const phone = cleanPhone(String(req.body?.phone ?? ""));
   if (!phone) return res.json({ found: false });
-  const c = (await db.execute<any>(sql`SELECT id, name, plate, visits, gift FROM carwash_customers WHERE user_id = ${shop.user_id} AND phone = ${phone}`)).rows[0];
+  const c = (await db.execute<any>(sql`SELECT * FROM carwash_customers WHERE user_id = ${shop.user_id} AND phone = ${phone}`)).rows[0];
   if (!c) return res.json({ found: false });
   const cp = await bestCoupon(shop.user_id, c.id);
-  res.json({ found: true, name: c.name, plate: c.plate, visits: c.visits, offer: cp ? `${cp.title} — كود ${cp.code}` : offerOnVisit({ gift: c.gift, visits: c.visits + 1 }, shop) });
+  const l = await loyaltyOf(shop, c);
+  res.json({ found: true, name: c.name, plate: c.plate, visits: c.visits, offer: cp ? `${cp.title} — كود ${cp.code}` : offerOnVisit({ gift: c.gift, visits: c.visits + 1 }, shop),
+    loyalty: { ...l, card: undefined } });
 });
 
 carwashPublicRouter.post("/w/kiosk/:token/checkin", async (req, res) => {
@@ -69,7 +72,7 @@ carwashPublicRouter.post("/w/kiosk/:token/checkin", async (req, res) => {
   if (!shop) return res.status(404).json({ error: "الرابط غير صحيح أو تغيّر" });
   try {
     const r = await checkIn(shop, { name: req.body?.name, phone: String(req.body?.phone ?? ""), plate: req.body?.plate });
-    res.json({ ok: true, isNew: r.isNew, name: r.customer.name, visits: r.customer.visits, offer: r.offer });
+    res.json({ ok: true, isNew: r.isNew, name: r.customer.name, visits: r.customer.visits, offer: r.offer, loyalty: { ...r.loyalty, card: undefined } });
   } catch (err: any) {
     res.status(400).json({ error: String(err?.message ?? err) });
   }
@@ -87,14 +90,48 @@ carwashPublicRouter.get("/w/join/:token", async (req, res) => {
       AND customer_id IS NULL AND active AND used_count < max_uses AND (expires_at IS NULL OR expires_at > now())`)).rows[0];
     if (camp) offer = camp.title;
   }
-  res.json({ shop: shop.name || "مغسلتنا", offer, open: shop.signup_on });
+  res.json({ shop: shop.name || "مغسلتنا", offer, open: shop.signup_on,
+    loyalty: stampsNeeded(shop) ? { every: shop.loyalty_every, reward: shop.loyalty_reward_label } : null });
+});
+
+/** «I already have a card»: the card link goes to the phone on WhatsApp, never to the page, so a number tells a stranger nothing. */
+carwashPublicRouter.post("/w/join/:token/card", async (req, res) => {
+  if (limited(req, "card-ask", 5)) return res.status(429).json({ error: "طلبات كثيرة — انتظر دقيقة" });
+  const shop = await shopByJoinToken(req.params.token!);
+  if (!shop) return res.status(404).json({ error: "الرابط غير صحيح" });
+  const phone = cleanPhone(String(req.body?.phone ?? ""));
+  if (!phone) return res.status(400).json({ error: "رقم الهاتف غير صحيح" });
+  const c = (await db.execute<{ id: number }>(sql`SELECT id FROM carwash_customers WHERE user_id = ${shop.user_id} AND phone = ${phone}`)).rows[0];
+  if (c) void sendCard(shop, c.id, "customer");
+  res.json({ ok: true });
+});
+
+carwashPublicRouter.get("/w/card/:token", async (req, res) => {
+  if (limited(req, "card-get", 60)) return res.status(429).json({ error: "طلبات كثيرة — انتظر دقيقة" });
+  const info = await cardInfo(req.params.token!);
+  if (!info) return res.status(404).json({ error: "البطاقة غير موجودة" });
+  res.setHeader("Cache-Control", "no-store");
+  res.json(info);
+});
+
+carwashPublicRouter.get("/w/card/:token/manifest.webmanifest", async (req, res) => {
+  const info = await cardInfo(req.params.token!);
+  if (!info) return res.status(404).end();
+  res.setHeader("Content-Type", "application/manifest+json");
+  res.json({
+    name: `بطاقة ${info.shop}`, short_name: "بطاقتي", start_url: `/w/c/${req.params.token}`, scope: `/w/c/${req.params.token}`,
+    display: "standalone", background_color: "#0b1f3a", theme_color: "#0b1f3a", lang: "ar", dir: "rtl",
+    icons: [{ src: "/carwash-icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/carwash-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" }],
+  });
 });
 
 carwashPublicRouter.post("/w/join/:token", async (req, res) => {
   if (limited(req, "join-post", 10)) return res.status(429).json({ error: "طلبات كثيرة — انتظر دقيقة" });
   try {
     const r = await joinBySignup(req.params.token!, { name: req.body?.name, phone: String(req.body?.phone ?? ""), plate: req.body?.plate, campaign: req.body?.c });
-    res.json({ ok: true, already: r.already, shop: r.shop.name || "مغسلتنا", offer: r.coupon?.title ?? null, code: r.coupon?.code ?? null, expires: fmtDay(r.coupon?.expires_at) });
+    if (r.already) void sendCard(r.shop, r.customer.id, "customer");
+    res.json({ ok: true, already: r.already, shop: r.shop.name || "مغسلتنا", offer: r.coupon?.title ?? null, code: r.coupon?.code ?? null, expires: fmtDay(r.coupon?.expires_at),
+      card: r.already ? null : cardUrl(r.customer) });
   } catch (err: any) {
     res.status(400).json({ error: String(err?.message ?? err) });
   }
@@ -205,22 +242,33 @@ router.get("/referrals", async (req, res) => {
   res.json(rows);
 });
 
+router.get("/loyalty", async (req, res) => {
+  res.json(await loyaltyBoard(req.session.userId!));
+});
+
+router.post("/customers/:id/send-card", async (req, res) => {
+  const shop = await getShop(req.session.userId!);
+  const r = await sendCard(shop, Number(req.params.id), "owner");
+  const msg: Record<string, string> = { sent: "أُرسلت البطاقة على واتساب", recent: "أُرسلت قبل دقائق", refused: "الزبون أوقف الرسائل", blocked: "خارج أوقات الإرسال أو الحصة — حاول لاحقاً", failed: "تعذّر الإرسال — تأكد من ربط الواتساب", none: "الزبون غير موجود" };
+  res.status(r === "sent" ? 200 : r === "none" ? 404 : 409).json({ ok: r === "sent", result: r, message: msg[r] });
+});
+
 router.get("/stats", async (req, res) => {
   res.json(await stats(req.session.userId!));
 });
 
 router.get("/customers", async (req, res) => {
   const userId = req.session.userId!;
-  await getShop(userId);
+  const shop = await getShop(userId);
   const q = String(req.query["q"] ?? "").trim().slice(0, 60);
   const like = `%${q}%`;
   const rows = (await db.execute<any>(sql`SELECT c.id, c.name, c.phone, c.plate, c.visits, c.first_visit_at, c.last_visit_at, c.stage, c.source,
-      c.referral_code, c.gift, r.name AS referred_by_name,
+      c.referral_code, c.gift, c.stamps, c.rewards_earned, c.card_token, r.name AS referred_by_name,
       (SELECT count(*)::int FROM carwash_customers x WHERE x.referred_by = c.id) AS invited
     FROM carwash_customers c LEFT JOIN carwash_customers r ON r.id = c.referred_by
     WHERE c.user_id = ${userId} AND (${q} = '' OR c.name ILIKE ${like} OR c.phone ILIKE ${like} OR c.plate ILIKE ${like})
     ORDER BY coalesce(c.last_visit_at, c.created_at) DESC LIMIT 500`)).rows;
-  res.json(rows.map((r: any) => ({ ...r, invite_url: inviteUrl(r) })));
+  res.json(rows.map((r: any) => ({ ...r, invite_url: inviteUrl(r), card_url: cardUrl(r), tier: tierOf(r.visits, shop).label, card_token: undefined })));
 });
 
 router.get("/messages", async (req, res) => {

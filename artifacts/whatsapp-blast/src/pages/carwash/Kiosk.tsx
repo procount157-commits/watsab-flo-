@@ -6,7 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "wouter";
 import { CheckCircle2, Loader2, Phone, User, Car, RotateCcw, WifiOff } from "lucide-react";
 
-type Done = { isNew: boolean; name: string; visits: number; offer: string | null };
+type Loyalty = {
+  on: boolean; stamps: number; needed: number; left: number; reward: string; double: boolean;
+  earned: { code: string; title: string; expires: string } | null;
+  tier: { key: string; label: string; perk: string | null; next: { label: string; left: number } | null; upgraded: boolean };
+};
+type Done = { isNew: boolean; name: string; visits: number; offer: string | null; loyalty?: Loyalty };
 
 const NAVY = "#0b1f3a", AQUA = "#19b3e6";
 
@@ -79,7 +84,7 @@ export default function Kiosk() {
     try {
       const r = await call<Done & { ok: boolean }>(`/api/w/kiosk/${token}/checkin`, { phone, name, plate });
       setDone(r);
-      resetTimer.current = window.setTimeout(reset, r.offer ? 12000 : 4000);
+      resetTimer.current = window.setTimeout(reset, r.offer || r.loyalty?.earned || r.loyalty?.tier.perk ? 12000 : 6000);
     } catch (e: any) {
       setErr(e.message);
     } finally { setBusy(false); }
@@ -115,6 +120,20 @@ export default function Kiosk() {
                 <p className="text-3xl font-extrabold text-slate-900">تم التسجيل ✓</p>
                 <p className="mt-2 text-xl text-slate-600">{done.name || "الزبون"}</p>
               </div>
+              {done.loyalty?.on && (
+                <div className="rounded-2xl border-2 border-sky-200 bg-sky-50 px-5 py-4">
+                  <p className="text-3xl tracking-widest" style={{ color: AQUA }}>{"★".repeat(done.loyalty.stamps)}<span className="text-slate-300">{"☆".repeat(done.loyalty.left)}</span></p>
+                  <p className="mt-1 text-lg font-bold text-slate-800">
+                    {done.loyalty.earned ? `🎉 اكتملت البطاقة — ${done.loyalty.earned.title} في الزيارة القادمة` : `باقي ${done.loyalty.left} و${done.loyalty.reward}`}
+                  </p>
+                  {done.loyalty.double && <p className="text-sm font-bold text-amber-600">يوم النجمتين 🌟🌟</p>}
+                </div>
+              )}
+              {done.loyalty?.tier.perk && (
+                <div className="rounded-2xl border-2 border-violet-200 bg-violet-50 px-5 py-3">
+                  <p className="text-lg font-bold text-violet-900">{done.loyalty.tier.upgraded ? "🏅 ترقّى إلى " : "عضو "}{done.loyalty.tier.label}: {done.loyalty.tier.perk}</p>
+                </div>
+              )}
               {done.offer && (
                 <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 px-5 py-4">
                   <p className="text-lg font-bold text-amber-800">طبّق على هذه الغسلة</p>

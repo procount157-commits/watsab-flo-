@@ -14,6 +14,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const file = readFileSync(join(here, "../../../../../lib/db/migrations/082_carwash.sql"), "utf8");
 const norm = (s: string) => s.replace(/--.*$/gm, "").replace(/\s+/g, " ").replace(/;/g, "").trim();
 check("082_carwash.sql says what CARWASH_SQL says", norm(file) === norm(CARWASH_SQL.join(" ")));
+const { LOYALTY_SQL } = await import("../carwash/schema");
+const file2 = readFileSync(join(here, "../../../../../lib/db/migrations/083_carwash_loyalty.sql"), "utf8");
+check("083_carwash_loyalty.sql says what LOYALTY_SQL says", norm(file2) === norm(LOYALTY_SQL.join(" ")));
 
 const C = await import("../carwash/core");
 const { fill, cleanPhone, dueStep, offerOnVisit, STAGE } = C;
@@ -36,7 +39,12 @@ check("ladder: a reminded customer never jumps two steps", dueStep(cust(0, 30), 
 const L = { offer1_label: "خصم 20%", offer2_label: "خصم 50%", loyalty_every: 5 };
 check("desk: without a coupon, nothing from the ladder's stage", offerOnVisit({ gift: null, visits: 3 }, L) === null);
 check("desk: a gift from before the coupons still counts", offerOnVisit({ gift: "هدية", visits: 3 }, L) === "هدية");
-check("desk: every fifth wash free", offerOnVisit({ gift: null, visits: 5 }, L)?.includes("مجانية") === true && offerOnVisit({ gift: null, visits: 4 }, L) === null);
+check("desk: the free wash is a coupon now, not a count", offerOnVisit({ gift: null, visits: 5 }, L) === null);
+const T = { tiers_on: true, tier_silver: 5, tier_gold: 12, tier_vip: 25, tier_silver_perk: "5%", tier_gold_perk: "10%", tier_vip_perk: "15%" };
+check("tiers: member, then silver at 5, gold at 12, VIP at 25", C.tierOf(4, T).key === "member" && C.tierOf(5, T).key === "silver" && C.tierOf(12, T).perk === "10%" && C.tierOf(30, T).key === "vip" && C.tierOf(30, T).next === null);
+check("tiers: how far the next one is", C.tierOf(7, T).next?.left === 5 && C.tierOf(7, T).next?.label === "ذهبي");
+check("tiers off: no perk", C.tierOf(40, { ...T, tiers_on: false }).perk === null);
+check("stamps: every 5th free means 4 stamps", C.stampsNeeded({ loyalty_every: 5 }) === 4 && C.stampsNeeded({ loyalty_every: 0 }) === 0);
 
 // ── with the database ──
 const { db } = await import("@workspace/db");
@@ -172,6 +180,54 @@ await ladder();
 check("a missed QR welcome goes again with the same code", sent.some((m) => m.phone === "971505550009" && m.text.includes(q4.coupon!.code)), sent);
 C.setSender(async (_u, phone, text, kind) => { sent.push({ phone, text, kind }); });
 
+// ── loyalty card ──
+{
+  await db.execute(sql`UPDATE carwash_shops SET loyalty_every = 5, double_stamp_dow = -1 WHERE user_id = 1`);
+  const ls = await C.getShop(1);
+  sent.length = 0;
+  let x = await C.checkIn(ls, { name: "نورة", phone: "0505550020", plate: "L 1" });
+  await settle();
+  check("loyalty: the first wash is one star of four, and the card link goes with the welcome", x.loyalty.stamps === 1 && x.loyalty.needed === 4 && sent.at(-1)!.text.includes("/w/c/") && sent.at(-1)!.text.includes("1 من 4"), sent.at(-1));
+  for (let i = 0; i < 3; i++) x = await C.checkIn(ls, { phone: "0505550020" });
+  await settle();
+  check("loyalty: the fourth wash fills the card into a free-wash coupon", !!x.loyalty.earned && x.customer.stamps === 0 && x.customer.rewards_earned === 1 && sent.at(-1)!.text.includes(x.loyalty.earned!.code), x.loyalty);
+  const freeCode = x.loyalty.earned!.code;
+  x = await C.checkIn(ls, { phone: "0505550020" });
+  check("loyalty: the fifth wash is free, applied by itself, and earns no star", !!x.offer?.includes(freeCode) && x.customer.stamps === 0, x);
+  check("tiers: the fifth visit makes them silver, said once", x.loyalty.tier.key === "silver" && x.loyalty.tier.upgraded);
+  x = await C.checkIn(ls, { phone: "0505550020" });
+  check("tiers: not upgraded twice", !x.loyalty.tier.upgraded && x.loyalty.stamps === 1);
+  await db.execute(sql`UPDATE carwash_shops SET double_stamp_dow = ${C.dubaiDow()} WHERE user_id = 1`);
+  x = await C.checkIn(await C.getShop(1), { phone: "0505550020" });
+  check("double-stamp day: two stars", x.loyalty.stamps === 3 && x.loyalty.double, x.loyalty);
+  await db.execute(sql`UPDATE carwash_shops SET double_stamp_dow = -1 WHERE user_id = 1`);
+  const tok = (await db.execute<{ card_token: string }>(sql`SELECT card_token FROM carwash_customers WHERE id = ${x.customer.id}`)).rows[0]!.card_token;
+  const card = await C.cardInfo(tok);
+  check("card page: their stars, tier and live coupons, by the card token alone", card?.stamps === 3 && card?.tier.label === "فضي" && card?.name === "نورة" && Array.isArray(card?.coupons), card);
+  check("card page: a wrong token finds nothing", (await C.cardInfo("nope")) === null);
+  sent.length = 0;
+  check("send card: goes once", (await C.sendCard(ls, x.customer.id, "owner")) === "sent" && sent.at(-1)!.text.includes(tok));
+  check("send card: not again within minutes", (await C.sendCard(ls, x.customer.id, "owner")) === "recent");
+  // an earned free wash about to end: one reminder
+  const y = await C.checkIn(ls, { name: "هند", phone: "0505550021" });
+  for (let i = 0; i < 3; i++) await C.checkIn(ls, { phone: "0505550021" });
+  await db.execute(sql`UPDATE carwash_coupons SET expires_at = now() + interval '3 days', created_at = now() - interval '57 days' WHERE customer_id = ${y.customer.id} AND kind = 'loyalty'`);
+  await db.execute(sql`UPDATE carwash_customers SET stage = 9 WHERE user_id = 1 AND id <> ${y.customer.id}`);
+  await db.execute(sql`UPDATE carwash_customers SET last_visit_at = now() WHERE id = ${y.customer.id}`);
+  await settle();
+  sent.length = 0;
+  await ladder();
+  check("reward reminder: once, before the free wash ends", sent.filter((m) => m.phone === "971505550021" && m.text.includes("لا تنسَ")).length === 1, sent);
+  sent.length = 0;
+  await ladder();
+  check("reward reminder: not twice", !sent.some((m) => m.text.includes("لا تنسَ")));
+  const board = await C.loyaltyBoard(1);
+  check("loyalty board: tiers counted", board.needed === 4 && board.tiers.silver >= 1 && board.top.length >= 2, board.tiers);
+  check("settings: tiers out of order refused", await C.updateShop(1, { tier_gold: 3 }).then(() => false, () => true));
+  check("settings: loyalty every 1 refused", await C.updateShop(1, { loyalty_every: 1 }).then(() => false, () => true));
+  await db.execute(sql`UPDATE carwash_customers SET stage = 0 WHERE user_id = 1`);
+}
+
 // ── settings ──
 check("settings: the order of the days is kept", await C.updateShop(1, { offer1_days: 3 }).then(() => false, () => true));
 const up = await C.updateShop(1, { name: "التجوال لغسيل السيارات", offer1_label: "خصم 25%", automation_on: false });
@@ -183,7 +239,7 @@ const old = up.kiosk_token;
 check("a new kiosk link retires the old one", (await C.rotateKiosk(1)).kiosk_token !== old && (await C.shopByToken(old)) === null);
 
 const st = await C.stats(1);
-check("stats count customers, visits and invites", Number(st.customers) === 8 && Number(st.referrals) === 1 && Number(st.visits_30d) >= 6, st);
+check("stats count customers, visits and invites", Number(st.customers) === 10 && Number(st.referrals) === 1 && Number(st.visits_30d) >= 6, st);
 
 await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
 await db.execute(sql`DELETE FROM carwash_messages WHERE user_id = 1`);

@@ -31,7 +31,7 @@ export const STOP_LINE = "\n\nلإيقاف الرسائل أرسل: إيقاف";
 
 export const DEFAULT_TEMPLATES = {
   welcome:
-    "أهلاً {name} 🌟\nحيّاك الله في {shop}، سعداء بخدمتك اليوم.\nسيارتك ({plate}) بين أيدٍ أمينة، ونتمنى أن تعجبك النتيجة.\n\nهذه زيارتك رقم {visits} عندنا 💙",
+    "أهلاً {name} 🌟\nحيّاك الله في {shop}، سعداء بخدمتك اليوم.\nسيارتك ({plate}) بين أيدٍ أمينة، ونتمنى أن تعجبك النتيجة.\n\nهذه زيارتك رقم {visits} عندنا 💙\n💳 بطاقة الولاء: {card}",
   reminder:
     "مرحباً {name} 👋\nسيارتك تستاهل لمعة جديدة! ننتظرك في {shop}.\n\n🎁 شارك رابطك مع أصدقائك، وكل صديق يزورنا من طرفك تحصل على هدية:\n{link}",
   offer1:
@@ -43,7 +43,11 @@ export const DEFAULT_TEMPLATES = {
   referralWelcome:
     "أهلاً {name} 🌟\nصديقك {friend} دعاك إلى {shop}.\nهديتك على أول زيارة: {offer}.\nكودك: {code} — صالح حتى {expires}. أعطِ الاستقبال رقم هاتفك عند وصولك.",
   signupWelcome:
-    "أهلاً {name} 🌟\nشكراً لتسجيلك في {shop}.\nهديتك: {offer}\nكودك: {code} — صالح حتى {expires}.\nأعطِ الاستقبال رقم هاتفك عند وصولك ويُطبَّق الخصم تلقائياً.",
+    "أهلاً {name} 🌟\nشكراً لتسجيلك في {shop}.\nهديتك: {offer}\nكودك: {code} — صالح حتى {expires}.\nأعطِ الاستقبال رقم هاتفك عند وصولك ويُطبَّق الخصم تلقائياً.\n\n💳 بطاقة الولاء: {card}",
+  card:
+    "{name}، هذه بطاقة الولاء الخاصة بك في {shop} 💳\n{card}\nاحفظها: فيها نجومك وكوبوناتك ومستواك.",
+  rewardReminder:
+    "{name}، لا تنسَ هديتك 🎁\n{offer} في {shop} بانتظارك.\nكودك: {code} — ينتهي {expires}.",
 };
 
 export type Shop = {
@@ -52,6 +56,9 @@ export type Shop = {
   reminder_days: number; offer1_days: number; offer2_days: number;
   offer1_label: string; offer2_label: string; loyalty_every: number;
   join_token: string | null; signup_on: boolean; signup_offer_label: string; coupon_valid_days: number;
+  loyalty_reward_label: string; loyalty_reward_days: number; double_stamp_dow: number;
+  tiers_on: boolean; tier_silver: number; tier_gold: number; tier_vip: number;
+  tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string;
 };
 
 export type Coupon = {
@@ -63,13 +70,14 @@ export type Customer = {
   id: number; user_id: number; name: string; phone: string; plate: string; visits: number;
   first_visit_at: Date | string | null; last_visit_at: Date | string | null; stage: number; referral_code: string;
   referred_by: number | null; referral_rewarded: boolean; gift: string | null; source: string; created_at: Date | string;
+  stamps: number; rewards_earned: number; card_token: string | null;
 };
 
 // ── Pure parts ──────────────────────────────────────────────────────
 
 /** {name} {plate} {shop} {link} {visits} {offer} {friend}, and their Arabic spellings. */
 export function fill(tpl: string, v: Record<string, string | number | null | undefined>): string {
-  const alias: Record<string, string> = { الاسم: "name", اللوحة: "plate", المغسلة: "shop", الرابط: "link", الزيارات: "visits", العرض: "offer", الصديق: "friend", الكود: "code", الصلاحية: "expires" };
+  const alias: Record<string, string> = { البطاقة: "card", الاسم: "name", اللوحة: "plate", المغسلة: "shop", الرابط: "link", الزيارات: "visits", العرض: "offer", الصديق: "friend", الكود: "code", الصلاحية: "expires" };
   return tpl.replace(/\{([^{}\s]+)\}/g, (all, k: string) => {
     const key = alias[k] ?? k;
     const val = v[key];
@@ -108,12 +116,39 @@ export function dueStep(c: Pick<Customer, "stage" | "last_visit_at" | "created_a
  * from before the coupons, or the loyalty wash. The ladder's offers are
  * coupons now, so an expired one is really expired.
  */
-export function offerOnVisit(c: Pick<Customer, "gift" | "visits">, s: Pick<Shop, "loyalty_every">): string | null {
-  if (c.gift) return c.gift;
-  // c.visits is the count including this visit.
-  if (s.loyalty_every > 1 && c.visits > 0 && c.visits % s.loyalty_every === 0) return "غسلة مجانية (برنامج الولاء)";
-  return null;
+export function offerOnVisit(c: Pick<Customer, "gift" | "visits">, _s?: unknown): string | null {
+  // The loyalty wash is a coupon now (see stampVisit), so it shows up as one.
+  return c.gift || null;
 }
+
+// ── Loyalty: stamps, tiers, the double-stamp day ────────────────────
+
+/** Paid washes that fill a card: «every 5th free» means 4 stamps, then the reward. 0 = no card. */
+export const stampsNeeded = (s: Pick<Shop, "loyalty_every">) => (s.loyalty_every > 1 ? s.loyalty_every - 1 : 0);
+
+export type TierKey = "member" | "silver" | "gold" | "vip";
+export const TIER_AR: Record<TierKey, string> = { member: "عضو", silver: "فضي", gold: "ذهبي", vip: "VIP" };
+
+/** The member tier by total visits, with its standing perk and how far the next one is. */
+export function tierOf(visits: number, s: Pick<Shop, "tiers_on" | "tier_silver" | "tier_gold" | "tier_vip" | "tier_silver_perk" | "tier_gold_perk" | "tier_vip_perk">):
+  { key: TierKey; label: string; perk: string | null; next: { key: TierKey; label: string; at: number; left: number } | null } {
+  if (!s.tiers_on) return { key: "member", label: TIER_AR.member, perk: null, next: null };
+  const ladder: Array<[TierKey, number, string | null]> = [
+    ["member", 0, null], ["silver", s.tier_silver, s.tier_silver_perk], ["gold", s.tier_gold, s.tier_gold_perk], ["vip", s.tier_vip, s.tier_vip_perk],
+  ];
+  let i = 0;
+  for (let k = 1; k < ladder.length; k++) if (visits >= ladder[k]![1]) i = k;
+  const [key, , perk] = ladder[i]!;
+  const nx = ladder[i + 1];
+  return { key, label: TIER_AR[key], perk: perk || null,
+    next: nx ? { key: nx[0], label: TIER_AR[nx[0]], at: nx[1], left: Math.max(0, nx[1] - visits) } : null };
+}
+
+/** The weekday in Dubai, 0 = Sunday. */
+export const dubaiDow = (now = Date.now()) => new Date(now + 4 * 3_600_000).getUTCDay();
+export const DOW_AR = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+
+export const cardUrl = (c: Pick<Customer, "card_token">) => `${PUBLIC_BASE}/w/c/${c.card_token}`;
 
 export function newToken(bytes = 12): string {
   return crypto.randomBytes(bytes).toString("base64url");
@@ -160,7 +195,9 @@ export async function shopByToken(token: string): Promise<Shop | null> {
 
 const EDITABLE = ["name", "automation_on", "welcome_tpl", "reminder_tpl", "offer1_tpl", "offer2_tpl", "referral_thanks_tpl",
   "reminder_days", "offer1_days", "offer2_days", "offer1_label", "offer2_label", "loyalty_every",
-  "signup_on", "signup_offer_label", "coupon_valid_days"] as const;
+  "signup_on", "signup_offer_label", "coupon_valid_days",
+  "loyalty_reward_label", "loyalty_reward_days", "double_stamp_dow", "tiers_on", "tier_silver", "tier_gold", "tier_vip",
+  "tier_silver_perk", "tier_gold_perk", "tier_vip_perk"] as const;
 
 export async function updateShop(userId: number, patch: Record<string, unknown>): Promise<Shop> {
   const cur = await getShop(userId);
@@ -168,19 +205,28 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
   for (const k of EDITABLE) {
     if (!(k in patch)) continue;
     const v = patch[k];
-    if (k === "automation_on" || k === "signup_on") next[k] = Boolean(v);
-    else if (k.endsWith("_days") || k === "loyalty_every") {
+    if (k === "automation_on" || k === "signup_on" || k === "tiers_on") next[k] = Boolean(v);
+    else if (k === "double_stamp_dow") {
+      const n = Math.floor(Number(v));
+      if (!(n >= -1 && n <= 6)) throw new Error("يوم النجمتين غير صحيح");
+      next[k] = n;
+    } else if (k.endsWith("_days") || k === "loyalty_every" || /^tier_(silver|gold|vip)$/.test(k)) {
       const n = Math.floor(Number(v));
       if (!Number.isFinite(n) || n < 0 || n > 365) throw new Error("عدد الأيام بين 0 و365");
       next[k] = n;
     } else {
       const s = String(v ?? "").trim();
       if (k.endsWith("_tpl") && (!s || s.length > 1000)) throw new Error("نص الرسالة مطلوب، وأقل من 1000 حرف");
-      next[k] = s.slice(0, k.endsWith("_label") ? 80 : k === "name" ? 120 : 1000);
+      if (k.endsWith("_label") && !s) throw new Error("اكتب نص العرض");
+      next[k] = s.slice(0, k.endsWith("_label") || k.endsWith("_perk") ? 80 : k === "name" ? 120 : 1000);
     }
   }
   if (!(next.reminder_days < next.offer1_days && next.offer1_days < next.offer2_days)) {
     throw new Error("الترتيب: التذكير قبل العرض الأول، والعرض الأول قبل الثاني");
+  }
+  if (next.loyalty_every === 1 || next.loyalty_every > 50) throw new Error("الغسلة المجانية كل 2 إلى 50 غسلة (أو 0 لإيقاف البطاقة)");
+  if (!(next.tier_silver >= 1 && next.tier_silver < next.tier_gold && next.tier_gold < next.tier_vip)) {
+    throw new Error("المستويات بالترتيب: الفضي قبل الذهبي، والذهبي قبل VIP");
   }
   await db.execute(sql`UPDATE carwash_shops SET name = ${next.name}, automation_on = ${next.automation_on},
     welcome_tpl = ${next.welcome_tpl}, reminder_tpl = ${next.reminder_tpl}, offer1_tpl = ${next.offer1_tpl},
@@ -189,6 +235,10 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
     offer1_label = ${next.offer1_label}, offer2_label = ${next.offer2_label}, loyalty_every = ${next.loyalty_every},
     signup_on = ${next.signup_on}, signup_offer_label = ${next.signup_offer_label},
     coupon_valid_days = ${Math.max(1, next.coupon_valid_days)},
+    loyalty_reward_label = ${next.loyalty_reward_label}, loyalty_reward_days = ${Math.max(1, next.loyalty_reward_days)},
+    double_stamp_dow = ${next.double_stamp_dow}, tiers_on = ${next.tiers_on},
+    tier_silver = ${next.tier_silver}, tier_gold = ${next.tier_gold}, tier_vip = ${next.tier_vip},
+    tier_silver_perk = ${next.tier_silver_perk}, tier_gold_perk = ${next.tier_gold_perk}, tier_vip_perk = ${next.tier_vip_perk},
     updated_at = now() WHERE user_id = ${userId}`);
   return getShop(userId);
 }
@@ -256,8 +306,8 @@ export const fmtDay = (d: Date | string | null | undefined) =>
   d ? new Date(d).toLocaleDateString("ar-AE", { day: "numeric", month: "long", timeZone: "Asia/Dubai" }) : "";
 
 /** A personal coupon for one customer, once, until the shop's validity runs out. */
-export async function issueCoupon(shop: Shop, customerId: number, kind: string, title: string, parentId: number | null = null): Promise<Coupon> {
-  const days = Math.max(1, shop.coupon_valid_days || 14);
+export async function issueCoupon(shop: Shop, customerId: number, kind: string, title: string, parentId: number | null = null, validDays?: number): Promise<Coupon> {
+  const days = Math.max(1, validDays ?? (shop.coupon_valid_days || 14));
   for (let i = 0; i < 5; i++) {
     const code = couponCode();
     const r = await db.execute<Coupon>(sql`INSERT INTO carwash_coupons (user_id, code, title, kind, customer_id, parent_id, max_uses, expires_at)
@@ -313,7 +363,65 @@ async function campaignFor(userId: number, code: string): Promise<Coupon | null>
 
 // ── The front desk ──────────────────────────────────────────────────
 
-export type CheckinResult = { customer: Customer; isNew: boolean; offer: string | null; welcomeQueued: boolean };
+export type Loyalty = {
+  on: boolean; stamps: number; needed: number; left: number; reward: string; double: boolean;
+  earned: { code: string; title: string; expires: string } | null;
+  tier: { key: TierKey; label: string; perk: string | null; next: { label: string; left: number } | null; upgraded: boolean };
+  card: string;
+};
+export type CheckinResult = { customer: Customer; isNew: boolean; offer: string | null; welcomeQueued: boolean; loyalty: Loyalty };
+
+/** A live free-wash coupon the customer already holds, if any. */
+async function liveReward(userId: number, customerId: number): Promise<Coupon | null> {
+  return (await db.execute<Coupon>(sql`SELECT * FROM carwash_coupons WHERE user_id = ${userId} AND customer_id = ${customerId} AND kind = 'loyalty'
+    AND active AND used_count < max_uses AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at ASC NULLS LAST LIMIT 1`)).rows[0] ?? null;
+}
+
+/** Where the customer's card stands now: what the desk, the card page and the welcome all show. */
+export async function loyaltyOf(shop: Shop, c: Customer, extra: { double?: boolean; earned?: Coupon | null; upgraded?: boolean } = {}): Promise<Loyalty> {
+  const needed = stampsNeeded(shop);
+  const t = tierOf(c.visits, shop);
+  const reward = extra.earned ?? (needed ? await liveReward(shop.user_id, c.id) : null);
+  return {
+    on: needed > 0, stamps: Math.min(c.stamps, needed), needed, left: Math.max(0, needed - c.stamps), reward: shop.loyalty_reward_label,
+    double: !!extra.double,
+    earned: reward ? { code: reward.code, title: reward.title, expires: fmtDay(reward.expires_at) } : null,
+    tier: { key: t.key, label: t.label, perk: t.perk, next: t.next ? { label: t.next.label, left: t.next.left } : null, upgraded: !!extra.upgraded },
+    card: cardUrl(c),
+  };
+}
+
+/** The lines under a welcome: the stamps, an earned free wash, a new tier, and the card link. */
+export function loyaltyLines(l: Loyalty, tpl: string): string {
+  const out: string[] = [];
+  if (l.on) {
+    if (l.earned) out.push(`🎉 ${l.earned.title} بانتظارك على زيارتك القادمة — كود ${l.earned.code}، صالح حتى ${l.earned.expires}.`);
+    else out.push(`⭐ نجومك ${"★".repeat(l.stamps)}${"☆".repeat(l.left)} (${l.stamps} من ${l.needed}) — باقي ${l.left} و${l.reward} لك.${l.double ? " اليوم نجمتان 🌟🌟" : ""}`);
+  }
+  if (l.tier.upgraded && l.tier.perk) out.push(`🏅 مبروك! صرت عضواً ${l.tier.label}: ${l.tier.perk}.`);
+  if (!/\{(card|البطاقة)\}/.test(tpl)) out.push(`💳 بطاقتك: ${l.card}`);
+  return out.length ? "\n\n" + out.join("\n") : "";
+}
+
+/**
+ * One stamp for a paid wash (two on the double-stamp day). A full card turns
+ * into a free-wash coupon at once, so the desk applies it on the next visit.
+ * The free wash itself earns no stamp.
+ */
+async function stampVisit(shop: Shop, c: Customer, usedKind: string | null): Promise<{ c: Customer; earned: Coupon | null; double: boolean }> {
+  const needed = stampsNeeded(shop);
+  if (!needed || usedKind === "loyalty") return { c, earned: null, double: false };
+  const double = shop.double_stamp_dow >= 0 && dubaiDow() === shop.double_stamp_dow;
+  const total = c.stamps + (double ? 2 : 1);
+  if (total < needed) {
+    const u = (await db.execute<Customer>(sql`UPDATE carwash_customers SET stamps = ${total} WHERE id = ${c.id} RETURNING *`)).rows[0]!;
+    return { c: u, earned: null, double };
+  }
+  const u = (await db.execute<Customer>(sql`UPDATE carwash_customers SET stamps = ${Math.min(total - needed, needed - 1)}, rewards_earned = rewards_earned + 1
+    WHERE id = ${c.id} RETURNING *`)).rows[0]!;
+  const earned = await issueCoupon(shop, c.id, "loyalty", shop.loyalty_reward_label, null, shop.loyalty_reward_days || 60);
+  return { c: u, earned, double };
+}
 
 /** Saves the customer and the visit, says what offer applies, and sends the welcome in the background. */
 export async function checkIn(shop: Shop, input: { name?: string; phone: string; plate?: string }): Promise<CheckinResult> {
@@ -346,13 +454,19 @@ export async function checkIn(shop: Shop, input: { name?: string; phone: string;
   c = (await db.execute<Customer>(sql`UPDATE carwash_customers SET stage = ${wasStopped ? STAGE.stopped : STAGE.none}, gift = NULL
     WHERE id = ${c.id} RETURNING *`)).rows[0]!;
 
-  const welcome = fill(shop.welcome_tpl, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), visits: c.visits, link: inviteUrl(c) });
+  const st = await stampVisit(shop, c, coupon?.kind ?? null);
+  c = st.c;
+  const upgraded = c.visits > 1 && tierOf(c.visits, shop).key !== tierOf(c.visits - 1, shop).key;
+  const loyalty = await loyaltyOf(shop, c, { double: st.double, earned: st.earned, upgraded });
+
+  const welcome = fill(shop.welcome_tpl, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), visits: c.visits, link: inviteUrl(c), card: cardUrl(c) })
+    + loyaltyLines(loyalty, shop.welcome_tpl);
   void deliver(userId, c, "welcome", welcome, "transactional");
 
   // The friend who sent them: thanked once, with a gift waiting for their next visit.
   if (c.referred_by && !c.referral_rewarded && c.visits === 1) void rewardReferrer(shop, c);
 
-  return { customer: c, isNew: !prev, offer, welcomeQueued: true };
+  return { customer: c, isNew: !prev, offer, welcomeQueued: true, loyalty };
 }
 
 async function rewardReferrer(shop: Shop, friend: Customer) {
@@ -418,7 +532,7 @@ export async function joinBySignup(token: string, input: { name?: string; phone:
   } else {
     cp = await issueCoupon(shop, c.id, "signup", shop.signup_offer_label);
   }
-  const text = fill(DEFAULT_TEMPLATES.signupWelcome, { name: c.name || "عميلنا العزيز", shop: shopName(shop), offer: cp.title, code: cp.code, expires: fmtDay(cp.expires_at), plate: c.plate });
+  const text = fill(DEFAULT_TEMPLATES.signupWelcome, { name: c.name || "عميلنا العزيز", shop: shopName(shop), offer: cp.title, code: cp.code, expires: fmtDay(cp.expires_at), plate: c.plate, card: cardUrl(c) });
   void deliver(shop.user_id, c, "signup_welcome", text, "transactional");
   return { shop, customer: c, already: false, coupon: cp };
 }
@@ -426,14 +540,15 @@ export async function joinBySignup(token: string, input: { name?: string; phone:
 /** The text of a welcome, rebuilt for a second try (the coupon it carried is the same one). */
 async function welcomeText(shop: Shop, c: Customer, kind: string): Promise<string | null> {
   if (kind === "welcome") {
-    return fill(shop.welcome_tpl, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), visits: c.visits, link: inviteUrl(c) });
+    return fill(shop.welcome_tpl, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), visits: c.visits, link: inviteUrl(c), card: cardUrl(c) })
+      + loyaltyLines(await loyaltyOf(shop, c), shop.welcome_tpl);
   }
   const kinds = kind === "signup_welcome" ? ["signup", "campaign"] : ["referral"];
   const cp = (await db.execute<Coupon>(sql`SELECT * FROM carwash_coupons WHERE customer_id = ${c.id}
     AND kind IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)}) ORDER BY id ASC LIMIT 1`)).rows[0];
   if (!cp) return null;
   if (kind === "signup_welcome") {
-    return fill(DEFAULT_TEMPLATES.signupWelcome, { name: c.name || "عميلنا العزيز", shop: shopName(shop), offer: cp.title, code: cp.code, expires: fmtDay(cp.expires_at), plate: c.plate });
+    return fill(DEFAULT_TEMPLATES.signupWelcome, { name: c.name || "عميلنا العزيز", shop: shopName(shop), offer: cp.title, code: cp.code, expires: fmtDay(cp.expires_at), plate: c.plate, card: cardUrl(c) });
   }
   const ref = c.referred_by ? (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE id = ${c.referred_by}`)).rows[0] : null;
   return fill(DEFAULT_TEMPLATES.referralWelcome, { name: c.name || "عميلنا العزيز", friend: ref?.name || "صديقك", shop: shopName(shop), offer: cp.title, plate: c.plate, code: cp.code, expires: fmtDay(cp.expires_at) });
@@ -471,6 +586,22 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
         if (!c) continue;
         const text = await welcomeText(shop, c, mm.kind);
         if (text && (await deliver(shop.user_id, c, mm.kind, text, "transactional")) === "sent") sent++;
+      }
+      // An earned free wash about to run out (5 days left, never used): one reminder.
+      const ending = (await db.execute<Coupon & { phone: string }>(sql`SELECT k.* FROM carwash_coupons k
+          JOIN carwash_customers c ON c.id = k.customer_id
+          WHERE k.user_id = ${shop.user_id} AND k.kind = 'loyalty' AND k.active AND k.used_count = 0 AND k.reminded_at IS NULL
+            AND k.expires_at > now() AND k.expires_at < now() + interval '5 days' AND k.created_at < now() - interval '2 days'
+            AND c.stage <> ${STAGE.stopped}
+          ORDER BY k.expires_at ASC LIMIT ${PER_SHOP_PER_TICK}`)).rows;
+      for (const k of ending) {
+        const c = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE id = ${k.customer_id}`)).rows[0];
+        if (!c) continue;
+        const text = fill(DEFAULT_TEMPLATES.rewardReminder, { name: c.name || "عميلنا العزيز", offer: k.title, shop: shopName(shop), code: k.code, expires: fmtDay(k.expires_at) }) + STOP_LINE;
+        const r = await deliver(shop.user_id, c, "reward_reminder", text, "followup");
+        if (r === "sent" || r === "refused") await db.execute(sql`UPDATE carwash_coupons SET reminded_at = now() WHERE id = ${k.id}`);
+        if (r === "sent") sent++;
+        if (r === "blocked") break;
       }
       const due = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE user_id = ${shop.user_id}
           AND stage IN (0, 1, 2) ORDER BY coalesce(last_visit_at, created_at) ASC LIMIT 200`)).rows
@@ -535,6 +666,61 @@ export async function stats(userId: number) {
       (SELECT count(*)::int FROM carwash_messages WHERE user_id = ${userId} AND status = 'sent' AND at > now() - interval '30 days') AS sent_30d,
       (SELECT count(*)::int FROM carwash_visits WHERE user_id = ${userId} AND offer IS NOT NULL AND at > now() - interval '30 days') AS offers_used_30d,
       (SELECT count(*)::int FROM carwash_customers WHERE user_id = ${userId} AND source IN ('qr', 'campaign')) AS self_signups,
-      (SELECT count(*)::int FROM carwash_coupons WHERE user_id = ${userId} AND customer_id IS NOT NULL AND active AND used_count < max_uses AND (expires_at IS NULL OR expires_at > now())) AS coupons_live`)).rows[0];
+      (SELECT count(*)::int FROM carwash_coupons WHERE user_id = ${userId} AND customer_id IS NOT NULL AND active AND used_count < max_uses AND (expires_at IS NULL OR expires_at > now())) AS coupons_live,
+      (SELECT count(*)::int FROM carwash_coupons WHERE user_id = ${userId} AND kind = 'loyalty' AND created_at > now() - interval '30 days') AS rewards_30d,
+      (SELECT count(*)::int FROM carwash_coupon_uses u JOIN carwash_coupons k ON k.id = u.coupon_id WHERE k.user_id = ${userId} AND k.kind = 'loyalty' AND u.at > now() - interval '30 days') AS rewards_used_30d`)).rows[0];
   return r;
+}
+
+// ── The loyalty card ────────────────────────────────────────────────
+
+/** What a customer's card page shows: theirs alone, by the card's own token. */
+export async function cardInfo(token: string) {
+  await ensureCarwashTables();
+  if (!token || token.length > 24) return null;
+  const c = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE card_token = ${token}`)).rows[0];
+  if (!c) return null;
+  const shop = await getShop(c.user_id);
+  const l = await loyaltyOf(shop, c);
+  const coupons = (await db.execute<Coupon>(sql`SELECT * FROM carwash_coupons WHERE customer_id = ${c.id} AND active AND used_count < max_uses
+    AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at ASC NULLS LAST LIMIT 10`)).rows;
+  const t = tierOf(c.visits, shop);
+  return {
+    shop: shopName(shop), name: (c.name || "").split(" ")[0] || "", plate: c.plate, visits: c.visits, since: fmtDay(c.first_visit_at ?? c.created_at),
+    stamps: l.stamps, needed: l.needed, left: l.left, reward: l.reward, on: l.on, rewardsEarned: c.rewards_earned,
+    doubleDay: shop.double_stamp_dow >= 0 ? DOW_AR[shop.double_stamp_dow] : null,
+    tier: { key: t.key, label: t.label, perk: t.perk, next: t.next ? { label: t.next.label, left: t.next.left } : null },
+    tiers: shop.tiers_on ? [
+      { key: "silver", label: TIER_AR.silver, at: shop.tier_silver, perk: shop.tier_silver_perk },
+      { key: "gold", label: TIER_AR.gold, at: shop.tier_gold, perk: shop.tier_gold_perk },
+      { key: "vip", label: TIER_AR.vip, at: shop.tier_vip, perk: shop.tier_vip_perk },
+    ] : [],
+    coupons: coupons.map((k) => ({ title: k.title, code: k.code, expires: fmtDay(k.expires_at), kind: k.kind })),
+    invite: inviteUrl(c),
+  };
+}
+
+/** Sends a customer their card link. «customer» asks from the sign-up page; «owner» from the panel. */
+export async function sendCard(shop: Shop, customerId: number, by: "customer" | "owner"): Promise<"sent" | "refused" | "blocked" | "failed" | "recent" | "none"> {
+  const c = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE id = ${customerId} AND user_id = ${shop.user_id}`)).rows[0];
+  if (!c) return "none";
+  const recent = (await db.execute(sql`SELECT 1 FROM carwash_messages WHERE customer_id = ${c.id} AND kind = 'card' AND status = 'sent' AND at > now() - interval '10 minutes'`)).rows.length > 0;
+  if (recent) return "recent";
+  const text = fill(DEFAULT_TEMPLATES.card, { name: c.name || "عميلنا العزيز", shop: shopName(shop), card: cardUrl(c) });
+  return deliver(shop.user_id, c, "card", by === "owner" ? text + STOP_LINE : text, by === "owner" ? "followup" : "transactional");
+}
+
+/** The owner's loyalty view: tiers, the fullest cards, and the rewards. */
+export async function loyaltyBoard(userId: number) {
+  const shop = await getShop(userId);
+  const rows = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE user_id = ${userId} ORDER BY visits DESC, stamps DESC, last_visit_at DESC NULLS LAST LIMIT 300`)).rows;
+  const tiers: Record<TierKey, number> = { member: 0, silver: 0, gold: 0, vip: 0 };
+  for (const c of rows) tiers[tierOf(c.visits, shop).key]++;
+  const needed = stampsNeeded(shop);
+  const close = needed ? rows.filter((c) => c.stamps === needed - 1).length : 0;
+  return {
+    needed, tiers, close,
+    top: rows.slice(0, 50).map((c) => ({ id: c.id, name: c.name, phone: c.phone, plate: c.plate, visits: c.visits, stamps: c.stamps,
+      rewards: c.rewards_earned, tier: tierOf(c.visits, shop).label, card: cardUrl(c) })),
+  };
 }

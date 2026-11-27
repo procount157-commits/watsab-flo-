@@ -5,7 +5,7 @@ import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  Car, Copy, ExternalLink, RefreshCw, Users, CalendarCheck, Repeat, Gift, Send, QrCode, AlertTriangle, Loader2, Search, CheckCircle2, Ticket, Plus, Download,
+  Car, Copy, ExternalLink, RefreshCw, Users, CalendarCheck, Repeat, Gift, Send, QrCode, AlertTriangle, Loader2, Search, CheckCircle2, Ticket, Plus, Download, Star, Crown, CreditCard,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,9 @@ type Shop = {
   welcome_tpl: string; reminder_tpl: string; offer1_tpl: string; offer2_tpl: string; referral_thanks_tpl: string;
   reminder_days: number; offer1_days: number; offer2_days: number; offer1_label: string; offer2_label: string; loyalty_every: number;
   join_url: string; signup_on: boolean; signup_offer_label: string; coupon_valid_days: number;
+  loyalty_reward_label: string; loyalty_reward_days: number; double_stamp_dow: number;
+  tiers_on: boolean; tier_silver: number; tier_gold: number; tier_vip: number;
+  tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string;
 };
 type ShopResp = { shop: Shop; defaults: Record<string, string>; whatsapp: { connected: boolean; phone: string | null } };
 
@@ -25,8 +28,8 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 const STAGE_AR: Record<number, string> = { 0: "زار مؤخراً", 1: "أُرسل التذكير", 2: "أُرسل العرض الأول", 3: "أُرسل العرض الثاني", 9: "أوقف الرسائل" };
-const KIND_AR: Record<string, string> = { welcome: "ترحيب", reminder: "تذكير", offer1: "العرض الأول", offer2: "العرض الثاني", referral_thanks: "شكر على دعوة", referral_welcome: "ترحيب بمدعو", signup_welcome: "ترحيب بتسجيل ذاتي" };
-const COUPON_AR: Record<string, string> = { signup: "تسجيل ذاتي", referral: "دعوة", offer1: "العرض الأول", offer2: "العرض الثاني", campaign: "حملة" };
+const KIND_AR: Record<string, string> = { welcome: "ترحيب", reminder: "تذكير", offer1: "العرض الأول", offer2: "العرض الثاني", referral_thanks: "شكر على دعوة", referral_welcome: "ترحيب بمدعو", signup_welcome: "ترحيب بتسجيل ذاتي", card: "بطاقة الولاء", reward_reminder: "تذكير بالمكافأة" };
+const COUPON_AR: Record<string, string> = { signup: "تسجيل ذاتي", referral: "دعوة", offer1: "العرض الأول", offer2: "العرض الثاني", campaign: "حملة", loyalty: "مكافأة الولاء" };
 const SOURCE_AR: Record<string, string> = { kiosk: "الاستقبال", qr: "QR", referral: "دعوة", campaign: "حملة" };
 const STATUS_AR: Record<string, string> = { sent: "أُرسلت", failed: "فشلت", skipped: "مؤجلة/متجاوزة" };
 
@@ -38,7 +41,7 @@ const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString("ar-AE", 
 
 export default function CarwashPanel() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"customers" | "coupons" | "referrals" | "messages" | "log">("customers");
+  const [tab, setTab] = useState<"loyalty" | "customers" | "coupons" | "referrals" | "messages" | "log">("loyalty");
   const shopQ = useQuery({ queryKey: ["carwash-shop"], queryFn: () => api<ShopResp>("/api/carwash/shop") });
   const statsQ = useQuery({ queryKey: ["carwash-stats"], queryFn: () => api<Record<string, number>>("/api/carwash/stats"), refetchInterval: 30_000 });
   const [qrBust, setQrBust] = useState(0);
@@ -108,6 +111,8 @@ export default function CarwashPanel() {
             { k: "offers_used_30d", l: "عروض استُعملت", i: CheckCircle2 },
             { k: "self_signups", l: "سجّلوا بالـ QR", i: QrCode },
             { k: "coupons_live", l: "كوبونات سارية", i: Ticket },
+            { k: "rewards_30d", l: "غسلات مجانية ربحوها", i: Star },
+            { k: "rewards_used_30d", l: "مجانية استُعملت", i: Gift },
           ].map(({ k, l, i: I }) => (
             <div key={k} className="rounded-2xl border border-border bg-card p-3">
               <I className="w-4 h-4 text-muted-foreground" />
@@ -119,8 +124,8 @@ export default function CarwashPanel() {
       </div>
 
       <div className="rounded-2xl border border-border bg-card p-5">
-        <h2 className="flex items-center gap-2 text-lg font-bold text-foreground"><Gift className="w-5 h-5" />رمز QR للزبائن: يسجّل الزبون بنفسه ويحصل على خصم</h2>
-        <p className="mt-1 text-sm text-muted-foreground">اطبعه وعلّقه عند الاستقبال أو في صالة الانتظار. يمسحه الزبون بجواله، يكتب اسمه ورقمه ولوحته، فيصله كود «{shop.signup_offer_label}» على واتساب.</p>
+        <h2 className="flex items-center gap-2 text-lg font-bold text-foreground"><CreditCard className="w-5 h-5" />رابط بطاقات الولاء (QR للزبائن)</h2>
+        <p className="mt-1 text-sm text-muted-foreground">اطبعه وعلّقه عند الاستقبال أو انشره. يمسحه الزبون بجواله، يكتب اسمه ورقمه ولوحته، فتُفتح له بطاقة ولاء رقمية فيها نجومه ومستواه، ويصله كود «{shop.signup_offer_label}» على واتساب. ومن عنده بطاقة يضغط «عندي بطاقة» فتصله على واتساب.</p>
         <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
           <img src={`/api/carwash/shop/join-qr.png?b=${qrBust}`} alt="رمز تسجيل الزبائن" className="w-40 h-40 rounded-xl border border-border bg-white p-1" />
           <div className="flex-1 space-y-3 min-w-0">
@@ -136,11 +141,12 @@ export default function CarwashPanel() {
       </div>
 
       <div className="flex flex-wrap gap-1 rounded-xl bg-muted p-1 w-fit">
-        {([["customers", "الزبائن"], ["coupons", "الكوبونات"], ["referrals", "الدعوات"], ["messages", "الرسائل والعروض"], ["log", "سجل الإرسال"]] as const).map(([k, l]) => (
+        {([["loyalty", "الولاء"], ["customers", "الزبائن"], ["coupons", "الكوبونات"], ["referrals", "الدعوات"], ["messages", "الرسائل والعروض"], ["log", "سجل الإرسال"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={cn("rounded-lg px-4 py-2 text-sm font-semibold", tab === k ? "bg-card shadow text-foreground" : "text-muted-foreground")}>{l}</button>
         ))}
       </div>
 
+      {tab === "loyalty" && <Loyalty shop={shop} />}
       {tab === "customers" && <Customers />}
       {tab === "coupons" && <Coupons />}
       {tab === "referrals" && <Referrals />}
@@ -165,7 +171,7 @@ function Customers() {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-muted-foreground"><tr className="text-right">
-            {["الاسم", "الهاتف", "اللوحة", "الزيارات", "آخر زيارة", "الحالة", "دعا", "المصدر"].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}
+            {["الاسم", "الهاتف", "اللوحة", "الزيارات", "النجوم", "المستوى", "آخر زيارة", "الحالة", "دعا", "المصدر", "البطاقة"].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}
           </tr></thead>
           <tbody>
             {(cq.data ?? []).map((c) => (
@@ -174,13 +180,16 @@ function Customers() {
                 <td className="px-3 py-2" dir="ltr">+{c.phone}</td>
                 <td className="px-3 py-2">{c.plate || "—"}</td>
                 <td className="px-3 py-2">{c.visits}</td>
+                <td className="px-3 py-2 whitespace-nowrap text-amber-500">{"★".repeat(c.stamps || 0)}{c.rewards_earned ? <span className="text-xs text-muted-foreground"> ({c.rewards_earned} مكافأة)</span> : null}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{c.tier}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{fmt(c.last_visit_at)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{STAGE_AR[c.stage] ?? c.stage}</td>
                 <td className="px-3 py-2">{c.invited || 0}</td>
                 <td className="px-3 py-2">{SOURCE_AR[c.source] ?? c.source}</td>
+                <td className="px-3 py-2"><CardActions id={c.id} url={c.card_url} /></td>
               </tr>
             ))}
-            {cq.data?.length === 0 && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground"><Car className="w-6 h-6 mx-auto mb-2" />لا يوجد زبائن بعد — سجّل أول زبون من رابط الاستقبال.</td></tr>}
+            {cq.data?.length === 0 && <tr><td colSpan={11} className="px-3 py-10 text-center text-muted-foreground"><Car className="w-6 h-6 mx-auto mb-2" />لا يوجد زبائن بعد — سجّل أول زبون من رابط الاستقبال.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -197,7 +206,7 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["carwash-shop"] }); toast.success("حُفظت الإعدادات"); },
     onError: (e: Error) => toast.error(e.message),
   });
-  const sample = useMemo(() => ({ name: "سالم", plate: "F 12345", shop: f.name || "مغسلتنا", link: "https://flow.getmihwar.com/w/r/ABCD2345", visits: "3", friend: "خالد", code: "K7M2QX", expires: "12 ديسمبر" }), [f.name]);
+  const sample = useMemo(() => ({ name: "سالم", plate: "F 12345", shop: f.name || "مغسلتنا", link: "https://flow.getmihwar.com/w/r/ABCD2345", visits: "3", friend: "خالد", code: "K7M2QX", expires: "12 ديسمبر", card: "https://flow.getmihwar.com/w/c/3f9a0c" }), [f.name]);
   const input = "w-full rounded-xl border border-border bg-input px-3 py-2 text-sm";
   const steps: Array<{ key: keyof Shop; title: string; when: string; offer?: string; def: string }> = [
     { key: "welcome_tpl", title: "رسالة الترحيب", when: "فور التسجيل عند الاستقبال", def: defaults.welcome ?? "" },
@@ -231,7 +240,7 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
           <span className="text-sm font-semibold">التسجيل الذاتي مفتوح</span></label>
       </div>
 
-      <p className="text-xs text-muted-foreground">الكلمات بين القوسين تُستبدل تلقائياً: {"{name}"} الاسم، {"{plate}"} اللوحة، {"{shop}"} المغسلة، {"{link}"} رابط الدعوة، {"{visits}"} عدد الزيارات، {"{offer}"} العرض، {"{friend}"} الصديق، {"{code}"} كود الخصم، {"{expires}"} تاريخ انتهائه. رسائل المتابعة تنتهي تلقائياً بسطر «لإيقاف الرسائل أرسل: إيقاف».</p>
+      <p className="text-xs text-muted-foreground">الكلمات بين القوسين تُستبدل تلقائياً: {"{name}"} الاسم، {"{plate}"} اللوحة، {"{shop}"} المغسلة، {"{link}"} رابط الدعوة، {"{visits}"} عدد الزيارات، {"{offer}"} العرض، {"{friend}"} الصديق، {"{code}"} كود الخصم، {"{expires}"} تاريخ انتهائه، {"{card}"} رابط بطاقة الولاء (إن لم تكتبه يُضاف تلقائياً مع نجوم الزبون). رسائل المتابعة تنتهي تلقائياً بسطر «لإيقاف الرسائل أرسل: إيقاف».</p>
 
       <div className="grid gap-4 lg:grid-cols-2">
         {steps.map((st) => (
@@ -385,6 +394,123 @@ function Referrals() {
         </div>
       ))}
       {rows.length === 0 && <p className="rounded-2xl border border-border bg-card px-4 py-10 text-center text-muted-foreground"><Gift className="w-6 h-6 mx-auto mb-2" />لم يأتِ أحد من رابط دعوة بعد.</p>}
+    </div>
+  );
+}
+
+function CardActions({ id, url }: { id: number; url: string }) {
+  const send = useMutation({
+    mutationFn: () => api<{ message: string }>(`/api/carwash/customers/${id}/send-card`, { method: "POST" }),
+    onSuccess: (d) => toast.success(d.message),
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <span className="flex gap-1 whitespace-nowrap">
+      <a href={url} target="_blank" rel="noreferrer" className="rounded-lg border border-border px-2 py-1 text-xs"><ExternalLink className="inline w-3 h-3" /> فتح</a>
+      <button onClick={() => { void navigator.clipboard.writeText(url).then(() => toast.success("نُسخ رابط البطاقة")); }} className="rounded-lg border border-border px-2 py-1 text-xs"><Copy className="inline w-3 h-3" /></button>
+      <button disabled={send.isPending} onClick={() => send.mutate()} className="rounded-lg border border-border px-2 py-1 text-xs"><Send className="inline w-3 h-3" /> واتساب</button>
+    </span>
+  );
+}
+
+const DOWS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+
+function Loyalty({ shop }: { shop: Shop }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState<Shop>(shop);
+  useEffect(() => setF(shop), [shop]);
+  const bq = useQuery({ queryKey: ["carwash-loyalty"], queryFn: () => api<any>("/api/carwash/loyalty"), refetchInterval: 30_000 });
+  const save = useMutation({
+    mutationFn: (body: Partial<Shop>) => api<{ shop: Shop }>("/api/carwash/shop", { method: "PUT", body: JSON.stringify(body) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["carwash-shop"] }); qc.invalidateQueries({ queryKey: ["carwash-loyalty"] }); toast.success("حُفظ برنامج الولاء"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const input = "w-full rounded-xl border border-border bg-input px-3 py-2 text-sm";
+  const b = bq.data;
+  const needed = f.loyalty_every > 1 ? f.loyalty_every - 1 : 0;
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-5">
+        {([["member", "عضو"], ["silver", "فضي"], ["gold", "ذهبي"], ["vip", "VIP"]] as const).map(([k, l]) => (
+          <div key={k} className="rounded-2xl border border-border bg-card p-3">
+            <Crown className="w-4 h-4 text-muted-foreground" />
+            <p className="mt-1 text-2xl font-extrabold text-foreground">{b ? b.tiers[k] : "…"}</p>
+            <p className="text-xs text-muted-foreground">{l}</p>
+          </div>
+        ))}
+        <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3">
+          <Star className="w-4 h-4 text-amber-500" />
+          <p className="mt-1 text-2xl font-extrabold text-foreground">{b ? b.close : "…"}</p>
+          <p className="text-xs text-muted-foreground">باقي لهم غسلة للمجانية</p>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+        <h3 className="flex items-center gap-2 font-bold text-foreground"><Star className="w-5 h-5" />بطاقة النجوم</h3>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1"><span className="text-sm font-semibold">المكافأة كل (غسلة)</span>
+            <input type="number" min={0} max={50} className={input} value={f.loyalty_every} onChange={(e) => setF({ ...f, loyalty_every: Number(e.target.value) })} />
+            <span className="text-xs text-muted-foreground">{needed ? `${needed} غسلات مدفوعة، والـ ${f.loyalty_every} مكافأة` : "0 = البطاقة متوقفة"}</span></label>
+          <label className="space-y-1"><span className="text-sm font-semibold">المكافأة</span>
+            <input className={input} value={f.loyalty_reward_label} onChange={(e) => setF({ ...f, loyalty_reward_label: e.target.value })} /></label>
+          <label className="space-y-1"><span className="text-sm font-semibold">صلاحية المكافأة (أيام)</span>
+            <input type="number" min={1} max={365} className={input} value={f.loyalty_reward_days} onChange={(e) => setF({ ...f, loyalty_reward_days: Number(e.target.value) })} />
+            <span className="text-xs text-muted-foreground">تذكير تلقائي قبل انتهائها بـ 5 أيام</span></label>
+          <label className="space-y-1"><span className="text-sm font-semibold">يوم النجمتين</span>
+            <select className={input} value={f.double_stamp_dow} onChange={(e) => setF({ ...f, double_stamp_dow: Number(e.target.value) })}>
+              <option value={-1}>بدون</option>
+              {DOWS.map((d, i) => <option key={i} value={i}>{d}</option>)}
+            </select>
+            <span className="text-xs text-muted-foreground">لتحريك يوم هادئ: كل غسلة فيه بنجمتين</span></label>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+        <label className="flex items-center gap-3">
+          <input type="checkbox" className="w-5 h-5" checked={f.tiers_on} onChange={(e) => setF({ ...f, tiers_on: e.target.checked })} />
+          <span className="flex items-center gap-2 font-bold text-foreground"><Crown className="w-5 h-5" />مستويات العضوية (حسب عدد الزيارات)</span>
+        </label>
+        <div className="grid gap-3 lg:grid-cols-3">
+          {([["tier_silver", "tier_silver_perk", "فضي"], ["tier_gold", "tier_gold_perk", "ذهبي"], ["tier_vip", "tier_vip_perk", "VIP"]] as const).map(([at, perk, l]) => (
+            <div key={at} className="rounded-xl border border-border p-3 space-y-2">
+              <p className="font-bold">{l}</p>
+              <label className="flex items-center gap-2 text-sm">من زيارة
+                <input type="number" min={1} max={365} className={input + " w-24"} value={(f as any)[at]} onChange={(e) => setF({ ...f, [at]: Number(e.target.value) } as Shop)} /></label>
+              <input className={input} value={(f as any)[perk]} onChange={(e) => setF({ ...f, [perk]: e.target.value } as Shop)} placeholder="الميزة الدائمة" />
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">الميزة تظهر للموظف عند الاستقبال في كل زيارة، وتظهر للزبون في بطاقته، ويصله تهنئة عند الترقية.</p>
+        <div className="flex justify-end">
+          <button disabled={save.isPending} onClick={() => save.mutate(f)} className="rounded-xl bg-primary px-6 py-3 font-bold text-primary-foreground disabled:opacity-60">
+            {save.isPending ? <Loader2 className="inline w-5 h-5 animate-spin" /> : "حفظ برنامج الولاء"}
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card">
+        <p className="border-b border-border p-3 font-bold text-foreground">أوفى الزبائن</p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-muted-foreground"><tr className="text-right">{["الاسم", "الهاتف", "اللوحة", "الزيارات", "النجوم", "مكافآت", "المستوى", "البطاقة"].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+            <tbody>
+              {(b?.top ?? []).map((c: any) => (
+                <tr key={c.id} className="border-t border-border">
+                  <td className="px-3 py-2 font-semibold">{c.name || "—"}</td>
+                  <td className="px-3 py-2" dir="ltr">+{c.phone}</td>
+                  <td className="px-3 py-2">{c.plate || "—"}</td>
+                  <td className="px-3 py-2">{c.visits}</td>
+                  <td className="px-3 py-2 text-amber-500 whitespace-nowrap">{"★".repeat(c.stamps)}<span className="text-muted-foreground">{"☆".repeat(Math.max(0, (b?.needed ?? 0) - c.stamps))}</span></td>
+                  <td className="px-3 py-2">{c.rewards}</td>
+                  <td className="px-3 py-2">{c.tier}</td>
+                  <td className="px-3 py-2"><CardActions id={c.id} url={c.card} /></td>
+                </tr>
+              ))}
+              {b?.top?.length === 0 && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground"><CreditCard className="w-6 h-6 mx-auto mb-2" />لا توجد بطاقات بعد — أول زبون يسجّل تُفتح له بطاقته.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

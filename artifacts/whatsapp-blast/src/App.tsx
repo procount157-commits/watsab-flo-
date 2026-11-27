@@ -38,6 +38,7 @@ import CarwashPanel from "@/pages/carwash/CarwashPanel";
 import Kiosk from "@/pages/carwash/Kiosk";
 import Invite from "@/pages/carwash/Invite";
 import Join from "@/pages/carwash/Join";
+import Card from "@/pages/carwash/Card";
 import ContentCalendar from "@/pages/ContentCalendar";
 import AdminPage from "@/pages/AdminPage";
 import WaExtractor from "@/pages/WaExtractor";
@@ -255,6 +256,7 @@ function Router() {
       <Route path="/carwash"      component={CarwashLanding} />
       <Route path="/w/r/:code"    component={Invite} />
       <Route path="/w/j/:token"   component={Join} />
+      <Route path="/w/c/:token"   component={Card} />
       <Route path="/w/:token"     component={Kiosk} />
       <Route path="/login/:token" component={DirectLoginPage} />
       <Route component={AuthenticatedRoutes} />

@@ -93,12 +93,34 @@ export const CARWASH_SQL = [
     at timestamptz NOT NULL DEFAULT now())`,
 ];
 
+// Loyalty cards (owner, 2026-11-27): stamps toward a free wash, a card page per
+// customer, member tiers with a standing perk, a double-stamp weekday, and a
+// reminder before an earned free wash runs out. 083_carwash_loyalty.sql runs the same text.
+export const LOYALTY_SQL = [
+  `ALTER TABLE carwash_shops ALTER COLUMN loyalty_every SET DEFAULT 5`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS loyalty_reward_label varchar(80) NOT NULL DEFAULT 'غسلة مجانية'`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS loyalty_reward_days integer NOT NULL DEFAULT 60`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS double_stamp_dow integer NOT NULL DEFAULT -1`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tiers_on boolean NOT NULL DEFAULT true`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_silver integer NOT NULL DEFAULT 5`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_gold integer NOT NULL DEFAULT 12`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_vip integer NOT NULL DEFAULT 25`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_silver_perk varchar(80) NOT NULL DEFAULT 'خصم 5% على كل غسلة'`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_gold_perk varchar(80) NOT NULL DEFAULT 'خصم 10% على كل غسلة'`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS tier_vip_perk varchar(80) NOT NULL DEFAULT 'خصم 15% وأولوية في الدور'`,
+  `ALTER TABLE carwash_customers ADD COLUMN IF NOT EXISTS stamps integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE carwash_customers ADD COLUMN IF NOT EXISTS rewards_earned integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE carwash_customers ADD COLUMN IF NOT EXISTS card_token varchar(24) DEFAULT substr(md5(random()::text || clock_timestamp()::text), 1, 18)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS carwash_customers_card ON carwash_customers (card_token) WHERE card_token IS NOT NULL`,
+  `ALTER TABLE carwash_coupons ADD COLUMN IF NOT EXISTS reminded_at timestamptz`,
+];
+
 let ready: Promise<boolean> | null = null;
 
 /** Once per process; a failure is not remembered, the next call tries again. */
 export function ensureCarwashTables(): Promise<boolean> {
   ready ??= (async () => {
-    for (const q of CARWASH_SQL) await db.execute(sql.raw(q));
+    for (const q of [...CARWASH_SQL, ...LOYALTY_SQL]) await db.execute(sql.raw(q));
     return true;
   })().catch((e) => {
     ready = null;
