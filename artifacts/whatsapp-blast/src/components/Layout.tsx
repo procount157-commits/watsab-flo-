@@ -7,7 +7,7 @@ import QrModal from "./QrModal";
 import {
   LayoutDashboard, QrCode, Users, Megaphone, Bot,
   Wifi, WifiOff, Loader2, LogOut, Shield, User, TrendingUp, Download, BarChart3,
-  MessageCircle, MessagesSquare, MessageSquare, BookOpen, RefreshCw, Sparkles, Settings2, Activity, Clock, Brain, Users2, Radar, LayoutGrid, Globe, Mail, Target, Instagram, Music2, Building2, Briefcase, CalendarRange, Network, Compass, ListChecks, Images, Rocket, Menu, X } from "lucide-react";
+  MessageCircle, MessagesSquare, MessageSquare, BookOpen, RefreshCw, Sparkles, Settings2, Activity, Clock, Brain, Users2, Radar, LayoutGrid, Globe, Mail, Target, Instagram, Music2, Building2, Briefcase, CalendarRange, Network, Compass, ListChecks, Images, Rocket, Menu, X, Car } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -47,6 +47,14 @@ const NAV = [
   { href: "/assistant",     label: "المساعد الداخلي",    icon: Bot, badge: "جديد" },
   { href: "/settings",     label: "الإعدادات",           icon: Settings2 },
   { href: "/diagnostics",  label: "System Diagnostics",  icon: Activity, badge: "DEV" },
+];
+
+// A car-wash account sees its own short menu: the wash, its WhatsApp, its inbox.
+const CARWASH_NAV: typeof NAV = [
+  { href: "/carwash/app",   label: "المغسلة",          icon: Car },
+  { href: "/connect",       label: "ربط الواتساب",      icon: QrCode },
+  { href: "/inbox",         label: "صندوق الوارد",       icon: MessagesSquare },
+  { href: "/settings",      label: "الإعدادات",           icon: Settings2 },
 ];
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -161,8 +169,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 
         {/* Navigation */}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {NAV.map(({ href, label, icon: Icon, badge }) => {
-            const active = href === "/" ? location === "/" : location.startsWith(href) && !NAV.some((o) => o.href.length > href.length && o.href.startsWith(href) && location.startsWith(o.href));
+          {(user?.vertical === "carwash" ? CARWASH_NAV : NAV).map(({ href, label, icon: Icon, badge }) => {
+            const active = href === "/" ? location === "/" : location.startsWith(href) && !(user?.vertical === "carwash" ? CARWASH_NAV : NAV).some((o) => o.href.length > href.length && o.href.startsWith(href) && location.startsWith(o.href));
             return (
               <Link key={href} href={href} className={cn(
                 "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer",

@@ -4,6 +4,7 @@ import chatLeadRouter from "./chat-lead";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import publicRouter from "./public";
+import carwashRouter, { carwashPublicRouter } from "./carwash";
 import authRouter from "./auth";
 import adminRouter from "./admin";
 import whatsappRouter from "./whatsapp";
@@ -52,6 +53,8 @@ const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(publicRouter);       // public routes — no auth required
+router.use(carwashPublicRouter); // the car wash front desk and invite pages — no auth, token-keyed
+router.use("/carwash", carwashRouter);
 router.use("/book", bookingRouter); // the customer booking page — no auth
 router.use("/auth", authRouter);
 router.use("/admin", adminRouter);

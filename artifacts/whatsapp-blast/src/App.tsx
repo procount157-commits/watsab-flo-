@@ -1,4 +1,4 @@
-import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
+import { Switch, Route, Router as WouterRouter, useLocation, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { Loader2 } from "lucide-react";
@@ -33,6 +33,11 @@ import Engineer from "@/pages/Engineer";
 import Review from "@/pages/Review";
 import Deals from "@/pages/Deals";
 import BookPage from "@/pages/BookPage";
+import CarwashLanding from "@/pages/carwash/CarwashLanding";
+import CarwashPanel from "@/pages/carwash/CarwashPanel";
+import Kiosk from "@/pages/carwash/Kiosk";
+import Invite from "@/pages/carwash/Invite";
+import Join from "@/pages/carwash/Join";
 import ContentCalendar from "@/pages/ContentCalendar";
 import AdminPage from "@/pages/AdminPage";
 import WaExtractor from "@/pages/WaExtractor";
@@ -172,12 +177,20 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** A car-wash account lands on its own panel; everyone else on the dashboard. */
+function DashboardOrWash() {
+  const { user } = useAuth();
+  if (user?.vertical === "carwash") return <Redirect to="/carwash/app" />;
+  return <Dashboard />;
+}
+
 function AuthenticatedRoutes() {
   return (
     <AuthGate>
       <Layout>
         <Switch>
-          <Route path="/dashboard"      component={Dashboard} />
+          <Route path="/dashboard"      component={DashboardOrWash} />
+          <Route path="/carwash/app"    component={CarwashPanel} />
           <Route path="/connect"        component={Connect} />
           <Route path="/contacts"       component={ContactsList} />
           <Route path="/contacts/:id"   component={ContactDetail} />
@@ -232,6 +245,10 @@ function Router() {
       <Route path="/login"        component={LoginPage} />
       <Route path="/wa/:token"    component={WaPublicSetup} />
       <Route path="/book/:token"  component={BookPage} />
+      <Route path="/carwash"      component={CarwashLanding} />
+      <Route path="/w/r/:code"    component={Invite} />
+      <Route path="/w/j/:token"   component={Join} />
+      <Route path="/w/:token"     component={Kiosk} />
       <Route path="/login/:token" component={DirectLoginPage} />
       <Route component={AuthenticatedRoutes} />
     </Switch>

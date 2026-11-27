@@ -4,6 +4,7 @@ interface AuthUser {
   id: number;
   phone: string;
   displayName: string | null;
+  vertical?: string | null;
   isAdmin: boolean;
   status: string;
 }
@@ -12,7 +13,7 @@ interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   login: (phone: string, password: string) => Promise<void>;
-  register: (phone: string, password: string, displayName?: string, code?: string) => Promise<void>;
+  register: (phone: string, password: string, displayName?: string, code?: string, vertical?: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -142,11 +143,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data);
   };
 
-  const register = async (phone: string, password: string, displayName?: string, code?: string) => {
+  const register = async (phone: string, password: string, displayName?: string, code?: string, vertical?: string) => {
     const res = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, password, displayName, code }),
+      body: JSON.stringify({ phone, password, displayName, code, vertical }),
       credentials: "include",
     });
     const data = await safeJson(res);

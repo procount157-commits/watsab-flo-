@@ -53,6 +53,8 @@ import { startListKeeper } from "./lib/list-keeper";
 import { startOrganizing } from "./lib/organize";
 import { startEngineerRounds } from "./lib/graph/engineer";
 import { ensureOrgTables } from "./lib/org/schema";
+import { ensureCarwashTables } from "./lib/carwash/schema";
+import { startCarwashLoop } from "./lib/carwash/core";
 import { startGateFlusher } from "./lib/org/gateway";
 import { backfillRegistry } from "./lib/org/registry";
 import { registerOrgHandlers } from "./lib/org/handoffs";
@@ -225,6 +227,7 @@ function startListening() {
     startManagerLoop();
     // شمّة: مكتب الواتساب — البيانات، النتائج، تقييم كل موظف، ومهمته.
     startWaManagerLoop();
+    startCarwashLoop();
     // نورة joins every team that exists, so she appears beside the others.
     setTimeout(async () => {
       const teams = await dbx.selectDistinct({ userId: botEmp.userId }).from(botEmp).catch(() => []);
@@ -269,6 +272,7 @@ function startListening() {
 // The new columns on bot_employees and agent_memory are in the Drizzle schema, so
 // no query may run before they exist. Bounded: a lock that never clears must not
 // keep the server down; sends and model calls fail closed until the tables are there.
+void ensureCarwashTables();
 void Promise.race([ensureOrgTables().then(() => ensureTicketTables()).then(() => ensureSimTables()).then(() => startOrgDocs()), new Promise((r) => setTimeout(r, 30_000))]).finally(startListening);
 
 // ── Global Connection Guardian ────────────────────────────────────────

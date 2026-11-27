@@ -5,7 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import {
   MessageCircle, Users, BarChart3, Bot, Zap, ChevronDown,
   CheckCircle2, ArrowLeft, ArrowRight, Shield, TrendingUp, Clock, Target,
-  Smartphone, Globe, Award, Play, LayoutDashboard, Languages,
+  Smartphone, Globe, Award, Play, LayoutDashboard, Languages, Car,
 } from "lucide-react";
 
 // ── Bilingual Content ──────────────────────────────────────────────
@@ -624,6 +624,11 @@ export default function LandingPage() {
                 ? <span lang="en">English</span>
                 : <span lang="ar" style={{ fontFamily: "'Cairo', sans-serif" }}>العربية</span>}
             </button>
+            <Link href="/carwash"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:text-white border border-sky-400/30 hover:border-sky-300/60 rounded-lg transition-all">
+              <Car className="w-3.5 h-3.5" />
+              {lang === "ar" ? <span lang="ar" style={{ fontFamily: "'Cairo', sans-serif" }}>للمغاسل</span> : <span lang="en">Car Wash</span>}
+            </Link>
             <a href={`https://wa.me/${waNum}`} target="_blank" rel="noopener noreferrer"
               className="hidden sm:flex items-center gap-2 text-sm text-white/70 hover:text-white transition-colors">
               <MessageCircle className="w-4 h-4 text-green-400" />
@@ -833,6 +838,37 @@ export default function LandingPage() {
                   <span className="text-white/80 text-sm">{item}</span>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      </Section>
+
+      {/* ── FLOW CAR WASH: the car-wash entrance ─────────────────────── */}
+      <Section className="py-16 px-4 sm:px-6" id="carwash">
+        <div className="max-w-6xl mx-auto">
+          <div className="relative overflow-hidden rounded-3xl p-8 sm:p-10 ring-1 ring-sky-400/20"
+            style={{ background: "linear-gradient(135deg, #0b1f3a 0%, #12335f 55%, #0e4a73 100%)" }}
+            dir={lang === "ar" ? "rtl" : "ltr"}>
+            <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr] lg:items-center">
+              <div>
+                <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-sky-200">
+                  <Car className="w-3.5 h-3.5" /> Flow Car Wash
+                </p>
+                <h2 className="mt-4 text-3xl sm:text-4xl font-black leading-tight" style={lang === "ar" ? { fontFamily: "'Cairo', sans-serif" } : undefined}>
+                  {lang === "ar" ? "لمغاسل السيارات: زبائنك يرجعون وحدهم" : "For car washes: customers who come back on their own"}
+                </h2>
+                <p className="mt-3 text-white/70 max-w-xl" style={lang === "ar" ? { fontFamily: "'Cairo', sans-serif" } : undefined}>
+                  {lang === "ar"
+                    ? "رابط استقبال على الآيباد بدون تسجيل دخول، ترحيب فوري على واتساب، تذكير بعد 5 أيام مع رابط دعوة، ثم خصم 20% وبعده 50% — كله تلقائي."
+                    : "A front-desk link on an iPad with no sign-in, an instant WhatsApp welcome, a reminder with an invite link after 5 days, then 20% and 50% off — all automatic."}
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
+                <Link href="/carwash" className="flex-1 rounded-xl px-6 py-4 text-center font-extrabold text-black" style={{ background: "#19b3e6" }}>
+                  {lang === "ar" ? "سجّل مغسلتك برقم هاتفك" : "Sign up your car wash"}
+                </Link>
+                <p className="text-center text-xs text-white/50">{lang === "ar" ? "نفس منصة FLOW HUB، مدخل مخصّص للمغاسل" : "The same FLOW HUB platform, with an entrance made for car washes"}</p>
+              </div>
             </div>
           </div>
         </div>

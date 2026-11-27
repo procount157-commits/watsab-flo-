@@ -3,10 +3,12 @@ import { randomUUID } from "crypto";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
 import { logger } from "../lib/logger";
 import { checkCoupon, redeemCoupon, CouponError } from "../lib/coupons";
+import { ensureCarwashTables } from "../lib/carwash/schema";
+import { getShop } from "../lib/carwash/core";
 
 const router = Router();
 
@@ -17,12 +19,15 @@ const router = Router();
 // on the same IP as the paying tenants. OPEN_REGISTRATION=true opens it.
 router.post("/register", async (req, res) => {
   const { phone, password, displayName, code } = req.body;
+  // The car-wash entrance signs up with a phone number alone (owner, 2026-11-27).
+  // CARWASH_OPEN_REGISTRATION=false closes it again; the rest stays by invitation.
+  const carwash = req.body?.vertical === "carwash" && process.env["CARWASH_OPEN_REGISTRATION"] !== "false";
 
   if (!phone || !password) {
     return res.status(400).json({ error: "رقم الهاتف وكلمة المرور مطلوبان" });
   }
 
-  const open = process.env["OPEN_REGISTRATION"] === "true";
+  const open = process.env["OPEN_REGISTRATION"] === "true" || carwash;
   if (!open) {
     if (!code || typeof code !== "string") {
       return res.status(403).json({ error: "التسجيل بدعوة — أدخل كود الدعوة الذي وصلك", inviteRequired: true });
@@ -69,7 +74,13 @@ router.post("/register", async (req, res) => {
       logger.warn({ userId: user.id, err: String(err?.message ?? err) }, "invite code could not be redeemed after sign-up"));
   }
 
-  logger.info({ userId: user.id, phone: cleanPhone, invited: !open }, "New user registered");
+  if (carwash) {
+    await ensureCarwashTables();
+    await db.execute(sql`UPDATE users SET vertical = 'carwash' WHERE id = ${user.id}`);
+    await getShop(user.id).catch((err) => logger.warn({ userId: user.id, err: String(err?.message ?? err) }, "car wash shop could not be created"));
+  }
+
+  logger.info({ userId: user.id, phone: cleanPhone, invited: !open, carwash }, "New user registered");
 
   res.status(201).json({
     id: user.id,
@@ -77,6 +88,7 @@ router.post("/register", async (req, res) => {
     displayName: user.displayName,
     isAdmin: user.isAdmin,
     status: user.status,
+    vertical: carwash ? "carwash" : null,
   });
 });
 
@@ -180,12 +192,16 @@ router.get("/me", requireAuth, async (req, res) => {
 
   if (!user) return res.status(404).json({ error: "المستخدم غير موجود" });
 
+  await ensureCarwashTables();
+  const vertical = (await db.execute<{ vertical: string | null }>(sql`SELECT vertical FROM users WHERE id = ${user.id}`)
+    .catch(() => ({ rows: [] as { vertical: string | null }[] }))).rows[0]?.vertical ?? null;
+
   // Keep session in sync with DB (e.g. if admin was upgraded after login)
   if (req.session.isAdmin !== user.isAdmin) {
     req.session.isAdmin = user.isAdmin;
   }
 
-  res.json(user);
+  res.json({ ...user, vertical });
 });
 
 // ── Bootstrap admin (one-time setup, requires BOOTSTRAP_SECRET env var) ───────
