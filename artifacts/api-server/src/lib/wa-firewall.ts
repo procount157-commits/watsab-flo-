@@ -55,7 +55,9 @@ export const isFirewallError = (err: unknown) => msgOf(err).startsWith(FIREWALL_
 export const isFirewallRefusal = (err: unknown) => msgOf(err).startsWith(REFUSED_PREFIX);
 
 const SEND_ERR = /forbidden|not-authorized|unauthorized|rate-overlimit|\b429\b|\b403\b|spam|blocked|bad-request|not allowed/i;
-const REJECTION = new Set([401, 403, 405]);
+// 405 is not here: it refuses the client version (or this server), never the
+// account. Counting it froze every number for three days over our own stale version.
+const REJECTION = new Set([401, 403]);
 
 const dubaiDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: SENDING_TZ }).format(d);
 
@@ -220,6 +222,7 @@ export async function isBlacklisted(userId: number, phone: string): Promise<bool
 // ── The numbers the tripwires read ────────────────────────────────
 const closes = new Map<number, number[]>();
 export function noteClose(userId: number, reason: number | undefined) {
+  if (reason === 405) return;
   const ts = (closes.get(userId) ?? []).filter((t) => t > Date.now() - 3_600_000);
   ts.push(Date.now());
   closes.set(userId, ts);

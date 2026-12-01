@@ -572,11 +572,11 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
       : sql`SELECT * FROM carwash_shops WHERE automation_on`)).rows;
     for (const shop of shops) {
       if (!opts.ignoreConnection && !(getStatus(shop.user_id) as { connected?: boolean })?.connected) continue;
-      // A welcome that failed (WhatsApp was down at that moment) goes again within the day,
+      // A welcome that failed (WhatsApp was down at that moment) goes again within three days,
       // with the same coupon: the desk welcome, the QR sign-up's and the invited friend's.
       const missed = (await db.execute<{ customer_id: number; kind: string }>(sql`SELECT m.customer_id, m.kind FROM carwash_messages m
           WHERE m.user_id = ${shop.user_id} AND m.kind IN ('welcome', 'signup_welcome', 'referral_welcome') AND m.status = 'failed'
-            AND m.at > now() - interval '24 hours' AND m.customer_id IS NOT NULL
+            AND m.at > now() - interval '72 hours' AND m.customer_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM carwash_messages x WHERE x.customer_id = m.customer_id AND x.kind = m.kind
               AND x.status IN ('sent', 'skipped') AND x.at >= m.at)
           GROUP BY m.customer_id, m.kind HAVING count(*) < 4

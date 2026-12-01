@@ -21,6 +21,7 @@ import { isStopTap, tappedButtonId, stopForGood, asksToStop, STOP_ACK } from "./
 import { nativeFlowButtons, interactiveReplyText, type ButtonDef, cardBody, carouselButtons, carouselReady, type CarouselCardDef } from "./wa-buttons";
 import { speak } from "./tts";
 import { assessSession, isRejection, isHandshakeRejection, STABLE_AFTER_MS, FLAP_WINDOW_MS, COOLDOWN_MS } from "./session-breaker";
+import { pickVersion, rejectVersion, acceptVersion, isRejectedVersion } from "./wa-version-pick";
 import path from "path";
 import fs from "fs";
 import qrcode from "qrcode";
@@ -52,7 +53,7 @@ export const BASE_SESSION_DIR = path.resolve(process.cwd(), "whatsapp-session");
 // unconfirmed value is retried after two minutes, not cached for an hour.
 const WA_VERSION_TTL_MS   = 60 * 60 * 1000;
 const WA_VERSION_RETRY_MS = 2 * 60 * 1000;
-const WA_VERSION_FALLBACK: [number, number, number] = [2, 3000, 1043857760];
+const WA_VERSION_FALLBACK: [number, number, number] = [2, 3000, 1056658690];
 const WA_VERSION_FILE = path.join(BASE_SESSION_DIR, "wa-version.json");
 
 type WaVersion = [number, number, number];
@@ -92,14 +93,18 @@ async function resolveWaVersion(): Promise<WaVersion> {
   // not actually look anything up. That is a failure with a value attached,
   // not a result, and is treated as the former.
   const sources: Array<[string, () => Promise<{ version: number[]; isLatest: boolean }>]> = [
-    ["github",       () => fetchLatestBaileysVersion()],
     ["whatsapp.com", () => fetchLatestWaWebVersion({})],
+    ["github",       () => fetchLatestBaileysVersion()],
   ];
   for (const [source, lookup] of sources) {
     try {
       const { version, isLatest } = await withDeadline(lookup(), 8_000, source);
       if (!isLatest) continue;
       const v = version as WaVersion;
+      if (isRejectedVersion(v)) {
+        appLogger.warn({ version: v, source }, "WA version source offers a version WhatsApp refused — passed over");
+        continue;
+      }
       waVersionCache = { version: v, fetchedAt: now, confirmed: true };
       writeKnownGoodVersion(v);
       appLogger.info({ version: v, source }, "WhatsApp Web version confirmed");
@@ -110,7 +115,7 @@ async function resolveWaVersion(): Promise<WaVersion> {
   }
 
   const known = readKnownGoodVersion();
-  const version = known ?? waVersionCache?.version ?? WA_VERSION_FALLBACK;
+  const version = pickVersion([known, waVersionCache?.version, WA_VERSION_FALLBACK].filter((v): v is WaVersion => !!v)) ?? WA_VERSION_FALLBACK;
   waVersionCache = { version, fetchedAt: now, confirmed: false };
   appLogger.warn({ version, source: known ? "last-confirmed" : "built-in" },
     "no live source for the WA version — using the last one known to work; retrying in 2 min");
@@ -1661,6 +1666,7 @@ export class WhatsAppInstance {
 
         this.awaitingRescanSince     = null;
         this.handshakeRejects        = 0;
+        acceptVersion(waVersion);
         this.loggedOutRetries        = 0;
         this.qrCycleCount            = 0;     // ← reset QR cycle counter on successful auth
         this.consecutiveReconnectFails = 0;   // ← reset backoff counter on success
@@ -1722,7 +1728,7 @@ export class WhatsAppInstance {
 
         this.log.info({ reason, gen: myGen }, "Connection closed");
         // The firewall counts closes: four in half an hour while sending is a
-        // restriction showing itself; 401/403/405 is WhatsApp saying so.
+        // restriction showing itself; 401/403 is WhatsApp saying so.
         firewall.noteClose(this.userId, typeof reason === "number" ? reason : undefined);
 
         // ── Dead-credential breaker ───────────────────────────────
@@ -1845,6 +1851,7 @@ export class WhatsAppInstance {
         // the exponential counter is for network trouble, and a 405 is not
         // that.
         if (isHandshakeRejection(reason)) {
+          rejectVersion(waVersion);
           invalidateWaVersion(`405 for user ${this.userId}`);
           this.handshakeRejects++;
           this.state.status = "reconnecting";
