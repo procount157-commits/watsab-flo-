@@ -2,7 +2,7 @@
 // it, the pace each rung needs, the tripwires, WhatsApp's own standing, and
 // the downgrade while convalescent. No database.
 import assert from "node:assert/strict";
-import { LADDER, TOP_RUNG, RULES, startRung, budgetFor, paceFor, coldWait, nextRung, tripwire, readStanding, downgrade, key9, type RungStats } from "../wa-firewall-rules";
+import { LADDER, TOP_RUNG, RULES, startRung, budgetFor, paceFor, coldWait, followupWait, nextRung, tripwire, readStanding, downgrade, key9, type RungStats } from "../wa-firewall-rules";
 let n = 0; const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 
 // the ladder
@@ -67,6 +67,7 @@ ok(tripwire({ ...calm, mature10: { undelivered: 4, n: 10 } })?.freezeH === 6, "f
 ok(tripwire({ ...calm, mature20: { undelivered: 10, n: 20 } })?.freezeH === 24, "half of twenty: a day");
 ok(tripwire({ ...calm, closes30Min: 4 })?.freezeH === 2, "four closes while sending: two hours");
 ok(tripwire({ ...calm, closes30Min: 4, coldLast30Min: 0 }) === null, "closes while idle are not a send problem");
+ok(followupWait(null, 0) === 0 && followupWait(1000, 61_000) === 60_000 && followupWait(1000, 121_000) === 0, "one follow-up in two minutes");
 ok(tripwire({ ...calm, optOutsToday: 10 }) === null, "ten stops: nothing");
 ok(tripwire({ ...calm, optOutsToday: 11 })?.freezeH === 24, "eleven stops: a day");
 ok(tripwire({ ...calm, cold60: { n: 60, oldestAgeH: 70, replied: 0 } })?.freezeH === 24, "sixty cold messages and no reply: a day");

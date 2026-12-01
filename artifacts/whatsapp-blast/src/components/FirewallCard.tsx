@@ -41,7 +41,7 @@ export default function FirewallCard({ compact = false }: { compact?: boolean })
           <span className={cn("text-xs px-2 py-0.5 rounded-full", m.cls)}>{m.label}</span>
         </div>
         <div className="flex gap-2">
-          {mode !== "normal" && <button onClick={() => confirm("رفع التجميد الآن؟ تعود الحملات الموقوفة إلى الإرسال.") && act.mutate("lift")} className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold"><Sun className="w-3.5 h-3.5" /> ارفع التجميد</button>}
+          {mode === "frozen" && <button onClick={() => confirm("رفع التجميد الآن؟ تعود الحملات الموقوفة إلى الإرسال.") && act.mutate("lift")} className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold"><Sun className="w-3.5 h-3.5" /> ارفع التجميد</button>}
           {mode !== "frozen" && <button onClick={() => confirm("تجميد كل الرسائل الباردة الآن؟ الردود تبقى تعمل.") && act.mutate("freeze")} className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs text-muted-foreground hover:text-red-400"><Snowflake className="w-3.5 h-3.5" /> جمّد الإرسال</button>}
         </div>
       </div>

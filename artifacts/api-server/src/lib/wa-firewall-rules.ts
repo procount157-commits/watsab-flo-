@@ -35,6 +35,8 @@ export const RULES = {
   per10Min: { min: 2, max: 30, factor: 1.4 },
   gapMs: { min: 20_000, max: 240_000, jitter: [0.6, 1.1] as [number, number] },
   firstHour: { min: 4, max: 60, share: 0.5 },
+  /** The owner (2026-12-01): never more than one follow-up in two minutes, to anyone, warm or cold. */
+  followupGapMs: 120_000,
   warmGapMs: 6_000, warmPerHour: 60,
   /** Notifications the customer started (queue turn, order, appointment): a busy shop sends many, so their own line. */
   txGapMs: 2_000, txPerHour: 400,
@@ -89,6 +91,11 @@ export function paceFor(budget: number): Pace {
   const hi = clamp(mean * RULES.gapMs.jitter[1], lo, RULES.gapMs.max);
   const firstHourCap = clamp(Math.round(perHour * RULES.firstHour.share), RULES.firstHour.min, RULES.firstHour.max);
   return { perHour, per10Min, gapMs: [Math.round(lo), Math.round(hi)], firstHourCap };
+}
+
+/** How long a follow-up must wait after the last one (or the last cold message). Pure. */
+export function followupWait(lastAt: number | null, now: number): number {
+  return lastAt ? Math.max(0, lastAt + RULES.followupGapMs - now) : 0;
 }
 
 /** How long a cold message must wait given what left before it. Pure. */
