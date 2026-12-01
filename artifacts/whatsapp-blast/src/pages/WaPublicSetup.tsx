@@ -19,7 +19,10 @@ export default function WaPublicSetup() {
   const [loading,   setLoading]   = useState(true);
   const [dots,      setDots]      = useState(".");
   const [elapsed,   setElapsed]   = useState(0);
-  const [forceMode, setForceMode] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState<string | null>(null);
+  const [codeErr, setCodeErr] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
 
   // Animated dots
   useEffect(() => {
@@ -33,13 +36,21 @@ export default function WaPublicSetup() {
     return () => clearInterval(t);
   }, []);
 
-  // Auto-restart: if no QR appears after 45 s and not yet connected, force a fresh session
+  // No QR yet: ask for the next one now, every 15 s, instead of waiting for its turn.
   useEffect(() => {
-    if (data?.connected || data?.qr || error || forceMode) return;
-    if (elapsed === 45) {
-      handleForceRestart();
-    }
-  }, [elapsed, data?.connected, data?.qr, error, forceMode]);
+    if (data?.connected || data?.qr || error || code) return;
+    if (elapsed > 0 && elapsed % 15 === 0) void fetchQr(true);
+  }, [elapsed]);
+
+  const askCode = async (e: React.FormEvent) => {
+    e.preventDefault(); setCodeErr(null); setCodeBusy(true);
+    try {
+      const r = await fetch(`/api/whatsapp/qr-public/${token}/code`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d?.error || "تعذّر طلب الرمز");
+      setCode(String(d.code));
+    } catch (err: any) { setCodeErr(err.message); } finally { setCodeBusy(false); }
+  };
 
   const fetchQr = async (force = false) => {
     try {
@@ -64,13 +75,7 @@ export default function WaPublicSetup() {
     }
   };
 
-  const handleForceRestart = () => {
-    setForceMode(true);
-    setLoading(true);
-    setData(null);
-    setElapsed(0);
-    fetchQr(true);
-  };
+  const handleForceRestart = () => { setElapsed(0); void fetchQr(true); };
 
   useEffect(() => {
     if (!token) return;
@@ -94,7 +99,7 @@ export default function WaPublicSetup() {
           </svg>
         </div>
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-white">واتساب ماركتر</h1>
+          <h1 className="text-2xl font-bold text-white">FLOW HUB</h1>
           <p className="text-green-400/80 text-sm mt-1">ربط حساب الواتساب</p>
         </div>
       </div>
@@ -161,7 +166,7 @@ export default function WaPublicSetup() {
             </div>
             <div className="flex items-center gap-1.5 text-xs text-white/30">
               <div className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-              يتجدد تلقائياً كل 5 ثوانٍ
+              يتجدد تلقائياً
             </div>
           </div>
         )}
@@ -190,10 +195,31 @@ export default function WaPublicSetup() {
             </button>
           </div>
         )}
+
+        {/* Same phone: a code instead of a scan */}
+        {!error && !loading && !data?.connected && (
+          <div className="mt-6 border-t border-white/10 pt-5">
+            {code ? (
+              <div className="text-center space-y-2">
+                <p className="text-white/70 text-sm">اكتب هذا الرمز في واتساب</p>
+                <p className="text-3xl font-black tracking-[0.2em] text-green-400" dir="ltr">{code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code}</p>
+                <p className="text-white/50 text-xs">واتساب ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك»</p>
+                <button onClick={() => setCode(null)} className="text-xs text-white/50 underline">رمز جديد</button>
+              </div>
+            ) : (
+              <form onSubmit={askCode} className="space-y-2">
+                <p className="text-white/70 text-sm">تفتح الرابط من الجوال نفسه؟ اربط برمز بدل المسح:</p>
+                <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" dir="ltr" placeholder="05x xxx xxxx" className="w-full rounded-lg bg-white/10 px-3 py-2 text-white placeholder:text-white/30" />
+                {codeErr && <p className="text-sm text-red-400">{codeErr}</p>}
+                <button disabled={codeBusy} className="w-full rounded-lg bg-green-500 py-2 font-bold text-white disabled:opacity-60">{codeBusy ? "لحظات…" : "أعطني الرمز"}</button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       <p className="mt-6 text-white/20 text-xs text-center">
-        واتساب ماركتر · منصة الإرسال الجماعي الاحترافية
+        FLOW HUB
       </p>
     </div>
   );

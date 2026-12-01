@@ -1,3 +1,4 @@
+import ConnectLinkCard from "@/components/ConnectLinkCard";
 import FirewallCard from "@/components/FirewallCard";
 import { useState, useEffect, useRef } from "react";
 import { useGetWhatsappStatus, useLogoutWhatsapp } from "@workspace/api-client-react";
@@ -439,6 +440,8 @@ export default function Connect() {
               <p className="text-xs text-muted-foreground mt-0.5">حالة الجلسة</p>
             </div>
           </div>
+
+          <ConnectLinkCard />
 
           <FirewallCard compact />
 

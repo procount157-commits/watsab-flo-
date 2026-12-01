@@ -1,6 +1,7 @@
+import { randomUUID } from "crypto";
 import { Router } from "express";
 import { eq, desc, sql, and, asc } from "drizzle-orm";
-import { db, waSessionEventsTable, contactGroupsTable, contactsTable, incomingMessagesTable, waContactsTable, waConversationsTable, waThreadMessagesTable, waSyncStateTable } from "@workspace/db";
+import { db, waSessionEventsTable, contactGroupsTable, contactsTable, incomingMessagesTable, waContactsTable, waConversationsTable, waThreadMessagesTable, waSyncStateTable, usersTable } from "@workspace/db";
 import { getStatus, getQr, getHealth, getSyncStats, logout, initWhatsApp, forceResync, extractPhones, extractContacts, sendMessage, sendVoiceNote, resetSession, autoHeal, requestPairingCode, deleteForEveryone } from "../lib/whatsapp";
 import { requireAuth } from "../lib/auth";
 import { takeover } from "../lib/lead-card";
@@ -75,6 +76,24 @@ router.get("/health", async (req, res) => {
       sendWindowEnd:   SEND_END_H,
     },
   });
+});
+
+// ── The link to share with whoever holds the phone (opens /wa/:token) ──
+router.get("/connect-link", async (req, res) => {
+  const [u] = await db.select({ t: usersTable.connectToken }).from(usersTable).where(eq(usersTable.id, req.session.userId!));
+  let token = u?.t;
+  if (!token) {
+    token = randomUUID();
+    await db.update(usersTable).set({ connectToken: token }).where(eq(usersTable.id, req.session.userId!));
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ path: `/wa/${token}` });
+});
+
+router.post("/connect-link/rotate", async (req, res) => {
+  const token = randomUUID();
+  await db.update(usersTable).set({ connectToken: token }).where(eq(usersTable.id, req.session.userId!));
+  res.json({ path: `/wa/${token}` });
 });
 
 router.post("/connect", async (req, res) => {

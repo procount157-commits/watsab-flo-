@@ -1460,7 +1460,17 @@ export class WhatsAppInstance {
     await migrateSessionFilesToDb(this.userId, this.sessionDir).catch(() => {});
 
     // Load auth state from PostgreSQL — survives deployments and restarts
-    const { state: authState, saveCreds } = await useDatabaseAuthState(this.userId);
+    let { state: authState, saveCreds } = await useDatabaseAuthState(this.userId);
+
+    // A pairing code nobody typed leaves «me» without the signed account. Logging
+    // in with that is refused (401) and read as a dead pairing: start clean instead.
+    if (authState.creds.me && !authState.creds.account) {
+      await db.delete(waAuthStateTable).where(eq(waAuthStateTable.userId, this.userId));
+      try { fs.rmSync(this.sessionDir, { recursive: true, force: true }); } catch {}
+      fs.mkdirSync(this.sessionDir, { recursive: true });
+      ({ state: authState, saveCreds } = await useDatabaseAuthState(this.userId));
+      this.log.info("half-made pairing dropped");
+    }
 
     // If another init() overtook us while we awaited, bail out.
     if (myGen !== this.socketGeneration) return;
@@ -1567,27 +1577,6 @@ export class WhatsAppInstance {
       });
     }
 
-    // ── Pairing code: must be called immediately after socket creation ────
-    // Baileys requires this BEFORE any QR event fires. We use setImmediate
-    // so the event-listener wiring below runs first (otherwise the 'open'
-    // handler won't be attached yet), but the call still precedes the first
-    // network round-trip that would trigger the QR.
-    if (this.pendingPairingPhone) {
-      const phone = this.pendingPairingPhone;
-      const gen   = myGen;
-      setImmediate(async () => {
-        if (gen !== this.socketGeneration) return; // stale, ignore
-        try {
-          const code: string = await (sock as any).requestPairingCode(phone);
-          this.lastPairingCode = code;
-          this.log.info({ code, phone }, "Pairing code generated successfully");
-        } catch (err: any) {
-          this.pairingCodeError = err?.message ?? "فشل طلب رمز الربط";
-          this.log.error({ err, phone }, "requestPairingCode failed");
-        }
-      });
-    }
-
     // ── connection.update ─────────────────────────────────────────
     sock.ev.on("connection.update", async (update) => {
       // Guard: ignore events from a stale socket (superseded by a newer init())
@@ -1602,6 +1591,21 @@ export class WhatsAppInstance {
       // Track last Baileys event for deep idle detection
       this.lastEventReceivedAt = new Date();
       this.emitDiag("connection.update", { connection, lastDisconnect: lastDisconnect?.error?.message ?? null, qr: qr ? "QR_DATA" : null });
+
+      // ── Pairing code ────────────────────────────────────────────
+      // Asked for when the first QR arrives: before that the socket is not open
+      // and Baileys answers «Connection Closed» (after saving a half-made pairing).
+      if (qr && this.pendingPairingPhone) {
+        const phone = this.pendingPairingPhone;
+        this.pendingPairingPhone = null;
+        try {
+          this.lastPairingCode = await (sock as any).requestPairingCode(phone);
+          this.log.info("Pairing code generated");
+        } catch (err: any) {
+          this.pairingCodeError = err?.message ?? "فشل طلب رمز الربط";
+          this.log.error({ err }, "requestPairingCode failed");
+        }
+      }
 
       if (qr) {
         try {
@@ -2601,7 +2605,7 @@ export class WhatsAppInstance {
     this.pairingCodeError    = null;
 
     // Tear down any existing socket/timer and force a clean init()
-    // so makeWASocket is called fresh (Baileys requires requestPairingCode
+    // so makeWASocket is called fresh (init() requests the code
     // to be invoked right after socket creation, before any QR event fires).
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     if (this.state.socket) {
@@ -3277,6 +3281,12 @@ export async function extractContacts(userId: number) {
 
 export async function resetSession(userId: number) {
   return waManager.get(userId).resetSession();
+}
+
+/** True when the account holds a finished pairing, connected at this moment or not. */
+export async function isLinked(userId: number): Promise<boolean> {
+  const { state } = await useDatabaseAuthState(userId);
+  return !!state.creds.account;
 }
 
 export async function requestPairingCode(userId: number, phoneNumber: string): Promise<string> {

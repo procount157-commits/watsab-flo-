@@ -1,10 +1,14 @@
 import { Router } from "express";
 import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { getQr, initWhatsApp, getStatus, logout } from "../lib/whatsapp";
+import { getQr, initWhatsApp, getStatus, isLinked, requestPairingCode } from "../lib/whatsapp";
 import { readSettings } from "../lib/settings";
 
 const router = Router();
+
+// When each account was last woken from its link, and the codes asked for from it.
+const lastWake = new Map<number, number>();
+const codeAsks = new Map<number, number[]>();
 
 /**
  * Public uptime ping — no authentication required.
@@ -34,7 +38,7 @@ router.get("/settings", (_req, res) => {
  * Used by the /wa/:token page so the subscriber can connect their WhatsApp
  * without needing to log in to the dashboard.
  *
- * ?force=1 → clears existing session for a fresh QR
+ * ?force=1 → asks for the next QR now instead of waiting for it (never unlinks)
  */
 router.get("/whatsapp/qr-public/:token", async (req, res) => {
   const { token } = req.params;
@@ -62,18 +66,12 @@ router.get("/whatsapp/qr-public/:token", async (req, res) => {
     return res.status(403).json({ error: "ربط الواتساب معطّل لهذا الحساب. تواصل مع الدعم للتفعيل." });
   }
 
-  // Force restart: clear session so user gets a fresh QR
-  if (force) {
-    try { await logout(user.id); } catch { /* ignore */ }
-    await db.update(usersTable)
-      .set({ currentQr: null, qrExpiresAt: null })
-      .where(eq(usersTable.id, user.id));
-    await new Promise((r) => setTimeout(r, 1_200));
-  }
-
-  // Start session if not already running (init() is now idempotent)
+  // Starts the session when it is down. «force» only skips the wait before the
+  // next QR: whoever holds this link must never be able to unlink a paired number.
   const current = getStatus(user.id);
-  if (current.status === "disconnected") {
+  const wake = current.status === "disconnected" || (force && current.status === "reconnecting" && !(await isLinked(user.id)));
+  if (wake && Date.now() - (lastWake.get(user.id) ?? 0) > 20_000) {
+    lastWake.set(user.id, Date.now());
     initWhatsApp(user.id).catch(() => {});
   }
 
@@ -103,6 +101,28 @@ router.get("/whatsapp/qr-public/:token", async (req, res) => {
     phone:     status.phone,
     name:      status.name,
   });
+});
+
+/**
+ * The 8-letter code, for someone who opened the link on the very phone to be
+ * linked and so cannot scan it. Refused while the number is linked.
+ */
+router.post("/whatsapp/qr-public/:token/code", async (req, res) => {
+  const { token } = req.params;
+  const phone = String(req.body?.phone ?? "").replace(/\D/g, "").replace(/^00/, "").replace(/^0(?=5\d{8}$)/, "971").replace(/^(?=5\d{8}$)/, "971");
+  if (!token || token.length < 10) return res.status(400).json({ error: "رمز غير صالح" });
+  if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: "اكتب رقم الواتساب كاملاً" });
+  const [user] = await db.select({ id: usersTable.id, qrDisabled: usersTable.qrDisabled }).from(usersTable).where(eq(usersTable.connectToken, token));
+  if (!user) return res.status(404).json({ error: "الرابط غير صالح أو منتهي الصلاحية" });
+  if (user.qrDisabled) return res.status(403).json({ error: "ربط الواتساب معطّل لهذا الحساب. تواصل مع الدعم للتفعيل." });
+  const st = getStatus(user.id);
+  if (st.connected) return res.status(409).json({ error: "الواتساب مربوط بالفعل" });
+  if (await isLinked(user.id)) return res.status(409).json({ error: "الرقم مربوط ويعيد الاتصال — انتظر قليلاً" });
+  const asks = (codeAsks.get(user.id) ?? []).filter((t) => t > Date.now() - 10 * 60_000);
+  if (asks.length >= 4) return res.status(429).json({ error: "طلبات كثيرة — انتظر عشر دقائق" });
+  asks.push(Date.now()); codeAsks.set(user.id, asks);
+  try { res.json({ code: await requestPairingCode(user.id, phone) }); }
+  catch (err: any) { res.status(500).json({ error: err?.message ?? "فشل توليد رمز الربط" }); }
 });
 
 export default router;

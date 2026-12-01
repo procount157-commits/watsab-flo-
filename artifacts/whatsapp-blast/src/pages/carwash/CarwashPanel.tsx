@@ -1,3 +1,4 @@
+import ConnectLinkCard from "@/components/ConnectLinkCard";
 // The wash owner's panel inside Flow Hub: the front-desk link, the numbers,
 // the customers, the messages of the follow-up ladder, and what went out.
 import { useEffect, useMemo, useState } from "react";
@@ -83,6 +84,8 @@ export default function CarwashPanel() {
           <Link href="/connect" className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-bold text-white">ربط الواتساب الآن</Link>
         </div>
       )}
+
+      {!whatsapp.connected && <ConnectLinkCard />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="rounded-2xl border border-border bg-card p-5 lg:col-span-2">
