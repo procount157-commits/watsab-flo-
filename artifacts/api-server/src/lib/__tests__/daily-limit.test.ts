@@ -14,7 +14,7 @@ check("a little conversation earns 80%",
 check("a real business number earns the full ramp",
   engagementFactor({ sent: 500, repliers: 25, optOuts: 0 }) === 1);
 check("2% asking to stop halves it whatever else is true",
-  engagementFactor({ sent: 500, repliers: 100, optOuts: 10 }) === 0.5);
+  engagementFactor({ sent: 500, repliers: 100, optOuts: 80 }) === 0.5);
 check("the factor never raises the allowance",
   [[100, 90, 0], [1000, 500, 0], [200, 200, 0]].every(([s, r, o]) => engagementFactor({ sent: s!, repliers: r!, optOuts: o! }) <= 1));
 

@@ -103,7 +103,7 @@ check("no decision can ever make the account send faster",
 // to be flagged, and the officer must act on the sum.
 const risk = {
   deliveryRate: 0.8, deliverySample: 100, failureRate: 0.05,
-  optOutRate: 0.02, optOuts24h: 6, sent24h: 300,
+  optOutRate: 0.02, optOuts24h: 12, sent24h: 300,
   probableBlocks: 4, blockSample: 40, replyRate: 0.01,
   reconnects6h: 2, numberAgeDays: 4, strangerShare: 0.85,
 };

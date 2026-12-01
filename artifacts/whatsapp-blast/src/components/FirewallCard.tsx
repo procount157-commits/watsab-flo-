@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ShieldAlert, ShieldCheck, Snowflake, Loader2, Sun, TrendingUp, RefreshCw } from "lucide-react";
+import { ShieldAlert, ShieldCheck, Snowflake, Loader2, Sun, TrendingUp } from "lucide-react";
 import { api } from "@/components/AgentPanel";
 import { cn } from "@/lib/utils";
 
@@ -41,21 +41,19 @@ export default function FirewallCard({ compact = false }: { compact?: boolean })
           <span className={cn("text-xs px-2 py-0.5 rounded-full", m.cls)}>{m.label}</span>
         </div>
         <div className="flex gap-2">
-          {data.manualFreeze
-            ? <button onClick={() => act.mutate("lift")} className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs"><Sun className="w-3.5 h-3.5" /> ارفع التجميد اليدوي</button>
-            : <button onClick={() => confirm("تجميد كل الرسائل الباردة الآن؟ الردود على من يكتب لك تبقى تعمل.") && act.mutate("freeze")} className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs text-muted-foreground hover:text-red-400"><Snowflake className="w-3.5 h-3.5" /> جمّد الإرسال</button>}
+          {mode !== "normal" && <button onClick={() => confirm("رفع التجميد الآن؟ تعود الحملات الموقوفة إلى الإرسال.") && act.mutate("lift")} className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold"><Sun className="w-3.5 h-3.5" /> ارفع التجميد</button>}
+          {mode !== "frozen" && <button onClick={() => confirm("تجميد كل الرسائل الباردة الآن؟ الردود تبقى تعمل.") && act.mutate("freeze")} className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs text-muted-foreground hover:text-red-400"><Snowflake className="w-3.5 h-3.5" /> جمّد الإرسال</button>}
         </div>
       </div>
 
       {mode === "frozen" && (
         <div className="text-xs rounded-lg bg-red-500/10 text-red-300 p-3 leading-relaxed">
-          {data.manualFreeze ? "مجمّد يدوياً — لا تخرج رسالة باردة حتى ترفعه." : <>مجمّد حتى <b>{fmt(data.frozenUntil)}</b>. السبب: {data.reason}. الحملات التي أوقفها ({(data.pausedCampaigns ?? []).length}) تعود وحدها حين يُرفع، والسلّم يبدأ من أوله.</>}
-          <div className="mt-1 text-muted-foreground">الردود على من يكتب لك لا تتأثر.</div>
+          {data.manualFreeze ? "مجمّد يدوياً." : <>مجمّد حتى <b>{fmt(data.frozenUntil)}</b> — {data.reason}.</>}
         </div>
       )}
       {mode === "convalescent" && (
         <div className="text-xs rounded-lg bg-amber-500/10 text-amber-200 p-3 leading-relaxed">
-          نقاهة حتى <b>{fmt(data.convalescentUntil)}</b>: ثلث الدرجة في الأسبوع الأول، ثلثاها في الثاني، وبلا أزرار ولا كاروسيل.
+          نقاهة حتى <b>{fmt(data.convalescentUntil)}</b> — إرسال مخفّض.
         </div>
       )}
       {warning && (
@@ -76,25 +74,9 @@ export default function FirewallCard({ compact = false }: { compact?: boolean })
             <div key={s} title={`${s} في اليوم`} className={cn("flex-1 h-1.5 rounded-sm", i < (L.rung ?? 0) ? "bg-primary/60" : i === (L.rung ?? 0) ? "bg-primary" : "bg-muted")} />
           ))}
         </div>
-        <div className="text-[11px] text-muted-foreground mt-1 leading-relaxed">
-          رسالة باردة: لمن لم يكتب لك خلال ثلاثة أيام. الدرجة تُكسب يومين يومين: تسليم ٩٠٪ فأكثر، إيقاف ١٪ فأقل، ردود ١٫٥٪ فأكثر، والدرجة مستهلكة — وتنزل حين تسوء الأرقام أو يحذّر واتساب، وتعود لأولها مع أي تجميد. آخر درجة {num(L.top)}.
-          {L.daysAtRung !== undefined ? ` على هذه الدرجة منذ ${num(L.daysAtRung)} يوم.` : ""}
-          {" "}إيقاع الدرجة: {num(P.perHour)} في الساعة، {num(P.per10Min)} في عشر دقائق، فاصل {Math.round((P.gapMs?.[0] ?? 0) / 1000)}–{Math.round((P.gapMs?.[1] ?? 0) / 1000)} ثانية، {num(P.firstHourCap)} فقط في أول ساعة، وساعات {data.sendingHours.tz}{data.sendingHours.open ? "" : " (مغلقة الآن)"}.
-        </div>
       </div>
 
-      {/* WhatsApp's own word */}
-      <div className="text-[11px] rounded-lg bg-muted/30 p-2.5 leading-relaxed flex items-start justify-between gap-2">
-        <div>
-          <b>كلمة واتساب عن الحساب:</b>{" "}
-          {W.checkedAt
-            ? <>{W.lockedUntil ? <span className="text-red-300">مقيّد حتى {fmt(W.lockedUntil)}.</span> : "لا قيد."}{" "}
-                {W.quota !== null && W.quota !== undefined ? `حصة المحادثات الجديدة ${num(W.quota)}، بقي ${num(W.remaining)}${W.cycleEnd ? ` حتى ${fmt(W.cycleEnd)}` : ""}.` : "لم يُعلن حصة للمحادثات الجديدة."}{" "}
-                <span className="text-muted-foreground">قُرئت {fmt(W.checkedAt)}.</span></>
-            : <span className="text-muted-foreground">لم تُقرأ بعد — تُقرأ بعد الربط بدقيقة.</span>}
-        </div>
-        <button onClick={() => act.mutate("standing")} className="shrink-0 flex items-center gap-1 px-2 py-1 border border-border rounded-lg text-[11px] text-muted-foreground"><RefreshCw className="w-3 h-3" /> اقرأ الآن</button>
-      </div>
+      {W.lockedUntil && <div className="text-xs text-red-300">واتساب نفسه قيّد الحساب حتى {fmt(W.lockedUntil)}.</div>}
 
       {!compact && (
         <>
@@ -113,9 +95,6 @@ export default function FirewallCard({ compact = false }: { compact?: boolean })
               <button onClick={() => act.mutate("judge")} className="mr-2 underline">احكم على الدرجة الآن</button>
             </div>
           )}
-          <div className="text-[11px] text-muted-foreground leading-relaxed">
-            أسلاك التعثّر — أيٌّ منها يجمّد الإرسال فوراً: دفقة فوق إيقاع الدرجة في خمس دقائق · {data.rules.undelivered.bad} من آخر {data.rules.undelivered.sample} لم تُسلَّم · {data.rules.closes.n} انقطاعات في نصف ساعة أثناء الإرسال · رفض واتساب للاتصال ({data.rules.rejectionFreezeH} ساعة) · خطأ إرسال يشي بالمنع · {data.rules.optOuts.n} طلبات إيقاف في يوم · آخر {data.rules.noEngagement.sample} رسالة باردة بلا رد · قيدٌ يعلنه واتساب. ومن طلب الإيقاف — بأي صيغة لرقمه — لا يُراسَل بعدها أبداً.
-          </div>
           <div className="flex flex-wrap items-end gap-3 text-xs">
             <label className="space-y-1"><span className="block text-muted-foreground">سقف يومي أقل (اختياري)</span>
               <input type="number" value={cap ?? (data.coldDailyCap ?? "")} onChange={(e) => setCap(e.target.value)} placeholder={String(data.budget)} className="w-28 px-2 py-1.5 bg-input border border-border rounded-lg" /></label>

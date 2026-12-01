@@ -66,7 +66,8 @@ export function engagementFactor(e: Engagement): number {
   const replyRate  = e.repliers / e.sent;
   // People asking to stop is the strongest signal there is; it halves the
   // allowance before anything else is considered.
-  if (optOutRate >= 0.02) return 0.5;
+  // Tolerated up to ten a day (the owner's rule), so seventy over these seven days.
+  if (e.optOuts > 70 && optOutRate >= 0.02) return 0.5;
   if (replyRate < 0.01) return 0.6;   // nobody answers: this is a broadcast, not a business
   if (replyRate < 0.03) return 0.8;
   return 1;

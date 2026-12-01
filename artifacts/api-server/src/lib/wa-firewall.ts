@@ -147,6 +147,17 @@ async function resumePaused(userId: number, row: WaFirewall) {
   } catch (err) { logger.warn({ userId, err: msgOf(err) }, "استئناف حملات ما بعد التجميد تعذّر"); }
 }
 
+/** The owner lifts whatever freeze or convalescence is on: back to normal, and the paused campaigns go on. */
+export async function liftNow(userId: number) {
+  const st = await state(userId);
+  if (st.manualFreeze) await setManual(userId, false);
+  if (st.mode === "normal") return;
+  await db.update(waFirewallTable).set({ mode: "normal", frozenUntil: null, convalescentUntil: null, reason: null, updatedAt: new Date() }).where(eq(waFirewallTable.userId, userId));
+  cache.delete(userId);
+  await event(userId, "manual_lift", "صاحب العمل رفع التجميد");
+  await resumePaused(userId, st);
+}
+
 export async function setManual(userId: number, frozen: boolean) {
   await db.update(waFirewallTable).set({ manualFreeze: frozen, updatedAt: new Date() }).where(eq(waFirewallTable.userId, userId));
   cache.delete(userId);
@@ -221,8 +232,17 @@ export async function isBlacklisted(userId: number, phone: string): Promise<bool
 
 // ── The numbers the tripwires read ────────────────────────────────
 const closes = new Map<number, number[]>();
-export function noteClose(userId: number, reason: number | undefined) {
+const unlinked = new Set<number>();
+/** The number connected: a past unlinking is over. */
+export function noteOpen(userId: number) { unlinked.delete(userId); }
+/**
+ * «removed»: the phone's owner unlinked this device. That, and the 401s of the
+ * retries after it, are a person's choice and not WhatsApp's verdict — no freeze.
+ */
+export function noteClose(userId: number, reason: number | undefined, removed = false) {
   if (reason === 405) return;
+  if (removed) unlinked.add(userId);
+  if (reason === 401 && unlinked.has(userId)) return;
   const ts = (closes.get(userId) ?? []).filter((t) => t > Date.now() - 3_600_000);
   ts.push(Date.now());
   closes.set(userId, ts);
@@ -246,8 +266,10 @@ export async function signals(userId: number) {
       (SELECT count(*)::int FROM mature WHERE NOT delivered) AS m20u,
       (SELECT count(*)::int FROM wa_firewall_sends WHERE user_id = ${userId} AND cold AND at > now() - interval '30 minutes') AS cold30,
       (SELECT count(*)::int FROM wa_firewall_sends WHERE user_id = ${userId} AND cold AND at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}) AS cold_today,
-      (SELECT count(*)::int FROM unsubscribed_phones WHERE user_id = ${userId} AND created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ})
-        + (SELECT count(DISTINCT r.phone)::int FROM campaign_button_responses r JOIN campaigns c ON c.id = r.campaign_id WHERE c.user_id = ${userId} AND r.action = 'stop' AND r.created_at > now() - interval '24 hours') AS optouts,
+      (SELECT count(*)::int FROM (
+        SELECT right(regexp_replace(phone, '[^0-9]', '', 'g'), 9) FROM unsubscribed_phones WHERE user_id = ${userId} AND created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}
+        UNION SELECT right(regexp_replace(r.phone, '[^0-9]', '', 'g'), 9) FROM campaign_button_responses r JOIN campaigns c ON c.id = r.campaign_id
+          WHERE c.user_id = ${userId} AND r.action = 'stop' AND r.created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}) o) AS optouts,
       (SELECT count(*)::int FROM cold) AS c60n,
       coalesce((SELECT extract(epoch FROM now() - min(at)) / 3600 FROM cold), 0)::float AS c60age,
       (SELECT count(DISTINCT right(regexp_replace(split_part(t.phone, ':', 1), '[^0-9]', '', 'g'), 9))::int FROM wa_thread_messages t

@@ -26,7 +26,7 @@ check("delivery worse than 55% cannot add more than its cap",
 check("a delivery sample under 25 is not evidence", at({ deliveryRate: 0.2, deliverySample: 10 }).score === 0);
 check("no delivery sample at all is not evidence", at({ deliveryRate: null, deliverySample: 0 }).score === 0);
 
-check("3% opt-outs is a real cost", at({ optOutRate: 0.03, optOuts24h: 9 }).score >= 15);
+check("3% opt-outs is a real cost", at({ optOutRate: 0.03, optOuts24h: 12 }).score >= 15);
 check("5% opt-outs hits the cap", at({ optOutRate: 0.05, optOuts24h: 15 }).score === 30);
 check("opt-outs need 30 sent to count", at({ optOutRate: 0.1, optOuts24h: 1, sent24h: 10 }).score === 0);
 
@@ -41,7 +41,7 @@ check("writing only to strangers, at volume, costs", at({ strangerShare: 0.98, s
 check("...but not at low volume", at({ strangerShare: 0.98, sent24h: 20 }).score === 0);
 
 // ── They add up ──────────────────────────────────────────────────
-r = at({ deliveryRate: 0.78, optOutRate: 0.02, optOuts24h: 6, probableBlocks: 3, blockSample: 40, numberAgeDays: 4 });
+r = at({ deliveryRate: 0.78, optOutRate: 0.02, optOuts24h: 12, probableBlocks: 3, blockSample: 40, numberAgeDays: 4 });
 check("several small problems make one real one", r.level === "warning" || r.level === "high", `${r.score} ${r.level}`);
 check("...each of which is named", r.reasons.length >= 4, `${r.reasons.length}`);
 
