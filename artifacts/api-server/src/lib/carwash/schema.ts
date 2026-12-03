@@ -115,12 +115,21 @@ export const LOYALTY_SQL = [
   `ALTER TABLE carwash_coupons ADD COLUMN IF NOT EXISTS reminded_at timestamptz`,
 ];
 
+// Location and broadcasts (owner, 2026-12-03): the map link rides every message,
+// and one message can go to every customer, one at a time under the firewall.
+// 084_carwash_broadcast.sql runs the same text.
+export const BROADCAST_SQL = [
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS map_url varchar(500) NOT NULL DEFAULT ''`,
+  `CREATE TABLE IF NOT EXISTS carwash_broadcasts (id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE, text text NOT NULL, active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), done_at timestamptz)`,
+  `CREATE INDEX IF NOT EXISTS carwash_broadcasts_user ON carwash_broadcasts (user_id, active)`,
+];
+
 let ready: Promise<boolean> | null = null;
 
 /** Once per process; a failure is not remembered, the next call tries again. */
 export function ensureCarwashTables(): Promise<boolean> {
   ready ??= (async () => {
-    for (const q of [...CARWASH_SQL, ...LOYALTY_SQL]) await db.execute(sql.raw(q));
+    for (const q of [...CARWASH_SQL, ...LOYALTY_SQL, ...BROADCAST_SQL]) await db.execute(sql.raw(q));
     return true;
   })().catch((e) => {
     ready = null;

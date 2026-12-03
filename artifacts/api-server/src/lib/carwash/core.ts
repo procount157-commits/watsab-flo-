@@ -51,7 +51,7 @@ export const DEFAULT_TEMPLATES = {
 };
 
 export type Shop = {
-  user_id: number; name: string; kiosk_token: string; automation_on: boolean;
+  user_id: number; name: string; kiosk_token: string; automation_on: boolean; map_url?: string;
   welcome_tpl: string; reminder_tpl: string; offer1_tpl: string; offer2_tpl: string; referral_thanks_tpl: string;
   reminder_days: number; offer1_days: number; offer2_days: number;
   offer1_label: string; offer2_label: string; loyalty_every: number;
@@ -197,7 +197,7 @@ const EDITABLE = ["name", "automation_on", "welcome_tpl", "reminder_tpl", "offer
   "reminder_days", "offer1_days", "offer2_days", "offer1_label", "offer2_label", "loyalty_every",
   "signup_on", "signup_offer_label", "coupon_valid_days",
   "loyalty_reward_label", "loyalty_reward_days", "double_stamp_dow", "tiers_on", "tier_silver", "tier_gold", "tier_vip",
-  "tier_silver_perk", "tier_gold_perk", "tier_vip_perk"] as const;
+  "tier_silver_perk", "tier_gold_perk", "tier_vip_perk", "map_url"] as const;
 
 export async function updateShop(userId: number, patch: Record<string, unknown>): Promise<Shop> {
   const cur = await getShop(userId);
@@ -214,6 +214,10 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
       const n = Math.floor(Number(v));
       if (!Number.isFinite(n) || n < 0 || n > 365) throw new Error("عدد الأيام بين 0 و365");
       next[k] = n;
+    } else if (k === "map_url") {
+      const s = String(v ?? "").trim();
+      if (s && !/^https:\/\/\S+$/.test(s)) throw new Error("رابط الموقع يبدأ بـ https://");
+      next[k] = s.slice(0, 500);
     } else {
       const s = String(v ?? "").trim();
       if (k.endsWith("_tpl") && (!s || s.length > 1000)) throw new Error("نص الرسالة مطلوب، وأقل من 1000 حرف");
@@ -239,7 +243,7 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
     double_stamp_dow = ${next.double_stamp_dow}, tiers_on = ${next.tiers_on},
     tier_silver = ${next.tier_silver}, tier_gold = ${next.tier_gold}, tier_vip = ${next.tier_vip},
     tier_silver_perk = ${next.tier_silver_perk}, tier_gold_perk = ${next.tier_gold_perk}, tier_vip_perk = ${next.tier_vip_perk},
-    updated_at = now() WHERE user_id = ${userId}`);
+    map_url = ${next.map_url ?? ""}, updated_at = now() WHERE user_id = ${userId}`);
   return getShop(userId);
 }
 
@@ -274,11 +278,41 @@ let sender: SendFn = realSend;
 /** Tests swap the WhatsApp line for a recorder. */
 export function setSender(fn: SendFn | null) { sender = fn ?? realSend; }
 
+const ORDINAL_F: Record<number, string> = { 2: "الثانية", 3: "الثالثة", 4: "الرابعة", 5: "الخامسة", 6: "السادسة", 7: "السابعة", 8: "الثامنة", 9: "التاسعة", 10: "العاشرة" };
+/** «4 غسلات والخامسة مجاناً». Pure. */
+export function loyaltyRule(every: number): string | null {
+  if (!(every > 1)) return null;
+  const paid = every - 1, nth = ORDINAL_F[every];
+  return nth ? `${paid} ${paid >= 3 && paid <= 10 ? "غسلات" : "غسلة"} و${nth} مجاناً` : `كل ${paid} غسلة، الغسلة ${every} مجاناً`;
+}
+
+/**
+ * The lines every message carries (owner, 2026-12-03): the customer's loyalty card
+ * with its rule, and the wash's fixed map link — each added once, before the stop
+ * line, only when the text does not already hold it. Pure.
+ */
+export function withFooter(text: string, shop: Pick<Shop, "map_url" | "loyalty_every">, c: Pick<Customer, "card_token">): string {
+  const stopAt = text.lastIndexOf(STOP_LINE.trim());
+  let body = stopAt >= 0 ? text.slice(0, stopAt).trimEnd() : text.trimEnd();
+  const tail = stopAt >= 0 ? STOP_LINE : "";
+  const lines: string[] = [];
+  const rule = loyaltyRule(shop.loyalty_every);
+  if (rule && c.card_token) {
+    const card = cardUrl(c);
+    if (!body.includes(card)) lines.push(`💳 بطاقة الولاء (${rule}): ${card}`);
+    else body = body.replace(/💳 بطاقة الولاء:/, `💳 بطاقة الولاء (${rule}):`);
+  }
+  const map = (shop.map_url ?? "").trim();
+  if (map && !body.includes(map)) lines.push(`📍 موقعنا: ${map}`);
+  return lines.length ? `${body}\n\n${lines.join("\n")}${tail}` : `${body}${tail}`;
+}
+
 /** One message to one customer. Never throws: the result is logged and returned. */
-async function deliver(userId: number, c: Customer, kind: string, text: string, sendKind: "transactional" | "followup"):
+async function deliver(userId: number, c: Customer, kind: string, raw: string, sendKind: "transactional" | "followup"):
   Promise<"sent" | "refused" | "blocked" | "failed"> {
   try {
     if (await isBlacklisted(userId, c.phone)) { await log(userId, c.id, kind, "skipped", "طلب الإيقاف"); return "refused"; }
+    const text = withFooter(raw, await getShop(userId), c);
     await sender(userId, c.phone, text, sendKind);
     await log(userId, c.id, kind, "sent", text);
     return "sent";
@@ -567,11 +601,13 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
   try {
     if (!(await ensureCarwashTables())) return 0;
     if (!opts.ignoreHours && !isWithinSendingHours(new Date(now))) return 0;
+    // A broadcast the owner started goes out even with the automatic ladder switched off.
     const shops = (await db.execute<Shop>(opts.userId
-      ? sql`SELECT * FROM carwash_shops WHERE automation_on AND user_id = ${opts.userId}`
-      : sql`SELECT * FROM carwash_shops WHERE automation_on`)).rows;
+      ? sql`SELECT * FROM carwash_shops s WHERE (automation_on OR EXISTS (SELECT 1 FROM carwash_broadcasts b WHERE b.user_id = s.user_id AND b.active)) AND user_id = ${opts.userId}`
+      : sql`SELECT * FROM carwash_shops s WHERE automation_on OR EXISTS (SELECT 1 FROM carwash_broadcasts b WHERE b.user_id = s.user_id AND b.active)`)).rows;
     for (const shop of shops) {
       if (!opts.ignoreConnection && !(getStatus(shop.user_id) as { connected?: boolean })?.connected) continue;
+      if (!shop.automation_on) { sent += await runBroadcasts(shop); continue; }
       // A welcome that failed (WhatsApp was down at that moment) goes again within three days,
       // with the same coupon: the desk welcome, the QR sign-up's and the invited friend's.
       const missed = (await db.execute<{ customer_id: number; kind: string }>(sql`SELECT m.customer_id, m.kind FROM carwash_messages m
@@ -638,11 +674,63 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
           if (fails >= 3) await db.execute(sql`UPDATE carwash_customers SET stage = ${STAGE.stopped} WHERE id = ${c.id}`);
         }
       }
+      sent += await runBroadcasts(shop);
     }
   } catch (err: any) {
     logger.warn({ err: String(err?.message ?? err).slice(0, 200) }, "حلقة متابعة المغسلة تعثّرت");
   } finally {
     running = false;
+  }
+  return sent;
+}
+
+// ── Broadcasts (owner, 2026-12-03) ──────────────────────────────────
+// One text to every customer still on the list, a few per pass: each goes as a
+// follow-up, so the firewall spaces them (one in two minutes) and keeps its hours,
+// budget and «إيقاف». Who got it is the message log (kind «bc:<id>»).
+
+export type Broadcast = { id: number; user_id: number; text: string; active: boolean; created_at: string; done_at: string | null };
+export const bcKind = (id: number) => `bc:${id}`;
+
+export async function createBroadcast(userId: number, text: string): Promise<Broadcast> {
+  await ensureCarwashTables();
+  const t = String(text ?? "").trim();
+  if (!t || t.length > 1000) throw new Error("نص الرسالة مطلوب، وأقل من 1000 حرف");
+  return (await db.execute<Broadcast>(sql`INSERT INTO carwash_broadcasts (user_id, text) VALUES (${userId}, ${t}) RETURNING *`)).rows[0]!;
+}
+
+export async function listBroadcasts(userId: number) {
+  await ensureCarwashTables();
+  return (await db.execute<any>(sql`SELECT b.*,
+      (SELECT count(*)::int FROM carwash_customers c WHERE c.user_id = b.user_id AND c.stage <> ${STAGE.stopped}) AS audience,
+      (SELECT count(DISTINCT m.customer_id)::int FROM carwash_messages m WHERE m.user_id = b.user_id AND m.kind = 'bc:' || b.id AND m.status = 'sent') AS sent,
+      (SELECT count(DISTINCT m.customer_id)::int FROM carwash_messages m WHERE m.user_id = b.user_id AND m.kind = 'bc:' || b.id AND m.status = 'skipped') AS skipped
+    FROM carwash_broadcasts b WHERE b.user_id = ${userId} ORDER BY b.id DESC LIMIT 20`)).rows;
+}
+
+export async function stopBroadcast(userId: number, id: number): Promise<boolean> {
+  const r = await db.execute(sql`UPDATE carwash_broadcasts SET active = false, done_at = coalesce(done_at, now()) WHERE id = ${id} AND user_id = ${userId}`);
+  return (r.rowCount ?? 0) > 0;
+}
+
+async function runBroadcasts(shop: Shop): Promise<number> {
+  let sent = 0;
+  const live = (await db.execute<Broadcast>(sql`SELECT * FROM carwash_broadcasts WHERE user_id = ${shop.user_id} AND active ORDER BY id`)).rows;
+  for (const b of live) {
+    const kind = bcKind(b.id);
+    const todo = (await db.execute<Customer>(sql`SELECT c.* FROM carwash_customers c WHERE c.user_id = ${shop.user_id} AND c.stage <> ${STAGE.stopped}
+        AND NOT EXISTS (SELECT 1 FROM carwash_messages m WHERE m.customer_id = c.id AND m.kind = ${kind} AND m.status IN ('sent', 'skipped'))
+        AND (SELECT count(*) FROM carwash_messages m WHERE m.customer_id = c.id AND m.kind = ${kind} AND m.status = 'failed') < 3
+        ORDER BY c.id LIMIT ${PER_SHOP_PER_TICK}`)).rows;
+    if (!todo.length) { await db.execute(sql`UPDATE carwash_broadcasts SET active = false, done_at = now() WHERE id = ${b.id}`); continue; }
+    for (const c of todo) {
+      const text = fill(b.text, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), link: inviteUrl(c), card: cardUrl(c), visits: c.visits }) + STOP_LINE;
+      const r = await deliver(shop.user_id, c, kind, text, "followup");
+      if (r === "sent") sent++;
+      if (r === "refused") await db.execute(sql`UPDATE carwash_customers SET stage = ${STAGE.stopped} WHERE id = ${c.id}`);
+      if (r === "blocked") return sent;
+    }
+    return sent; // one broadcast per pass
   }
   return sent;
 }

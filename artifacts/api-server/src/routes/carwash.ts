@@ -11,6 +11,7 @@ import { requireAuth } from "../lib/auth";
 import { getStatus } from "../lib/whatsapp";
 import {
   getShop, updateShop, rotateKiosk, shopByToken, checkIn, joinByInvite, inviteInfo, stats,
+  createBroadcast, listBroadcasts, stopBroadcast,
   kioskUrl, inviteUrl, offerOnVisit, cleanPhone, DEFAULT_TEMPLATES,
   shopByJoinToken, joinBySignup, joinUrl, rotateJoin, createCampaign, setCouponActive, bestCoupon, fmtDay,
   loyaltyOf, cardInfo, cardUrl, sendCard, loyaltyBoard, tierOf, stampsNeeded,
@@ -178,6 +179,18 @@ router.get("/shop", async (req, res) => {
 router.put("/shop", async (req, res) => {
   try { res.json({ shop: view(await updateShop(req.session.userId!, req.body ?? {})) }); }
   catch (err: any) { res.status(400).json({ error: String(err?.message ?? err) }); }
+});
+
+// One message to every customer (owner, 2026-12-03). It leaves a few at a time,
+// one follow-up in two minutes, under the firewall's hours and «إيقاف».
+router.get("/broadcasts", async (req, res) => res.json({ broadcasts: await listBroadcasts(req.session.userId!) }));
+router.post("/broadcasts", async (req, res) => {
+  try { res.json({ broadcast: await createBroadcast(req.session.userId!, String((req.body ?? {}).text ?? "")) }); }
+  catch (err: any) { res.status(400).json({ error: String(err?.message ?? err) }); }
+});
+router.post("/broadcasts/:id/stop", async (req, res) => {
+  const ok = await stopBroadcast(req.session.userId!, Number(req.params.id));
+  res.status(ok ? 200 : 404).json({ ok });
 });
 
 router.post("/shop/rotate-kiosk", async (req, res) => {

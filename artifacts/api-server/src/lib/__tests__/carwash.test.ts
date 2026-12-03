@@ -17,6 +17,9 @@ check("082_carwash.sql says what CARWASH_SQL says", norm(file) === norm(CARWASH_
 const { LOYALTY_SQL } = await import("../carwash/schema");
 const file2 = readFileSync(join(here, "../../../../../lib/db/migrations/083_carwash_loyalty.sql"), "utf8");
 check("083_carwash_loyalty.sql says what LOYALTY_SQL says", norm(file2) === norm(LOYALTY_SQL.join(" ")));
+const { BROADCAST_SQL } = await import("../carwash/schema");
+const file3 = readFileSync(join(here, "../../../../../lib/db/migrations/084_carwash_broadcast.sql"), "utf8");
+check("084_carwash_broadcast.sql says what BROADCAST_SQL says", norm(file3) === norm(BROADCAST_SQL.join(" ")));
 
 const C = await import("../carwash/core");
 const { fill, cleanPhone, dueStep, offerOnVisit, STAGE } = C;
@@ -237,6 +240,35 @@ sent.length = 0;
 check("automation off: the ladder sends nothing", (await ladder()) === 0 && sent.length === 0);
 const old = up.kiosk_token;
 check("a new kiosk link retires the old one", (await C.rotateKiosk(1)).kiosk_token !== old && (await C.shopByToken(old)) === null);
+
+// ── footer and broadcasts (owner, 2026-12-03) ──
+check("loyaltyRule: 5 → «4 غسلات والخامسة مجاناً»", C.loyaltyRule(5) === "4 غسلات والخامسة مجاناً", C.loyaltyRule(5));
+check("loyaltyRule: off when 0", C.loyaltyRule(0) === null);
+const MAP = "https://maps.google.com/maps?q=25.58,56.26";
+const ft = C.withFooter("مرحبا" + C.STOP_LINE, { map_url: MAP, loyalty_every: 5 }, { card_token: "abc123" });
+check("footer: card with its rule and the map, before the stop line", ft.includes("💳 بطاقة الولاء (4 غسلات والخامسة مجاناً): ") && ft.includes("/w/c/abc123") && ft.includes(`📍 موقعنا: ${MAP}`) && ft.trimEnd().endsWith("إيقاف") && ft.indexOf("📍") < ft.indexOf("لإيقاف"), ft);
+const ft2 = C.withFooter(`أهلاً\n\n💳 بطاقة الولاء: ${C.PUBLIC_BASE}/w/c/abc123`, { map_url: MAP, loyalty_every: 5 }, { card_token: "abc123" });
+check("footer: a card already in the text is not repeated, its line gains the rule", (ft2.match(/w\/c\/abc123/g) ?? []).length === 1 && ft2.includes("بطاقة الولاء (4 غسلات والخامسة مجاناً):"), ft2);
+check("footer: no map set, no map line", !C.withFooter("x", { map_url: "", loyalty_every: 0 }, { card_token: "z" }).includes("📍"));
+let bad = ""; try { await C.updateShop(1, { map_url: "javascript:alert(1)" }); } catch (e: any) { bad = String(e.message); }
+check("map_url must be https", /https/.test(bad), bad);
+await C.updateShop(1, { map_url: MAP, name: "مغسلة التجوال لغسيل السيارات" });
+sent.length = 0;
+C.setSender(async (_u, phone, text, kind) => { sent.push({ phone, text, kind }); });
+const active = Number((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM carwash_customers WHERE user_id = 1 AND stage <> 9`)).rows[0]!.n);
+const bc = await C.createBroadcast(1, "مساء الخير {name} من {shop}");
+for (let i = 0; i < 6; i++) await ladder();
+const bcSent = sent.filter((m) => m.text.startsWith("مساء الخير"));
+const skippedBc = Number((await db.execute<{ n: number }>(sql`SELECT count(DISTINCT customer_id)::int AS n FROM carwash_messages WHERE user_id = 1 AND kind = ${C.bcKind(bc.id)} AND status = 'skipped'`)).rows[0]!.n);
+check("broadcast reaches every customer still on the list once; «إيقاف» is skipped, not sent", bcSent.length + skippedBc === active && skippedBc >= 1 && new Set(bcSent.map((m) => m.phone)).size === bcSent.length, { got: bcSent.length, skippedBc, active });
+check("broadcast goes as a follow-up (firewall pacing), named, with card, map and stop line", bcSent.every((m) => m.kind === "followup" && m.text.includes("مغسلة التجوال لغسيل السيارات") && m.text.includes("📍 موقعنا") && m.text.includes("بطاقة الولاء") && m.text.includes("إيقاف")), bcSent[0]);
+const lb = (await C.listBroadcasts(1)).find((x: any) => x.id === bc.id);
+check("broadcast closes itself when done and counts what went", lb && !lb.active && Number(lb.sent) === bcSent.length && Number(lb.skipped) === skippedBc, lb);
+const bc2 = await C.createBroadcast(1, "ثانية");
+check("a broadcast can be stopped", (await C.stopBroadcast(1, bc2.id)) && (await C.stopBroadcast(2, bc2.id)) === false);
+let empty = ""; try { await C.createBroadcast(1, "  "); } catch (e: any) { empty = String(e.message); }
+check("an empty broadcast is refused", !!empty);
+await db.execute(sql`DELETE FROM carwash_broadcasts WHERE user_id = 1`);
 
 const st = await C.stats(1);
 check("stats count customers, visits and invites", Number(st.customers) === 10 && Number(st.referrals) === 1 && Number(st.visits_30d) >= 6, st);

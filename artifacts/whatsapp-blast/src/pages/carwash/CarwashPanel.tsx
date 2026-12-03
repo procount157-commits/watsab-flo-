@@ -17,7 +17,7 @@ type Shop = {
   join_url: string; signup_on: boolean; signup_offer_label: string; coupon_valid_days: number;
   loyalty_reward_label: string; loyalty_reward_days: number; double_stamp_dow: number;
   tiers_on: boolean; tier_silver: number; tier_gold: number; tier_vip: number;
-  tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string;
+  tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string; map_url: string;
 };
 type ShopResp = { shop: Shop; defaults: Record<string, string>; whatsapp: { connected: boolean; phone: string | null } };
 
@@ -32,6 +32,7 @@ const STAGE_AR: Record<number, string> = { 0: "زار مؤخراً", 1: "أُر�
 const KIND_AR: Record<string, string> = { welcome: "ترحيب", reminder: "تذكير", offer1: "العرض الأول", offer2: "العرض الثاني", referral_thanks: "شكر على دعوة", referral_welcome: "ترحيب بمدعو", signup_welcome: "ترحيب بتسجيل ذاتي", card: "بطاقة الولاء", reward_reminder: "تذكير بالمكافأة" };
 const COUPON_AR: Record<string, string> = { signup: "تسجيل ذاتي", referral: "دعوة", offer1: "العرض الأول", offer2: "العرض الثاني", campaign: "حملة", loyalty: "مكافأة الولاء" };
 const SOURCE_AR: Record<string, string> = { kiosk: "الاستقبال", qr: "QR", referral: "دعوة", campaign: "حملة" };
+type Bc = { id: number; text: string; active: boolean; created_at: string; done_at: string | null; audience: number; sent: number; skipped: number };
 const STATUS_AR: Record<string, string> = { sent: "أُرسلت", failed: "فشلت", skipped: "مؤجلة/متجاوزة" };
 
 function fillPreview(tpl: string, v: Record<string, string>) {
@@ -220,9 +221,12 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
   ];
   return (
     <div className="space-y-4">
+      <Broadcasts />
       <div className="rounded-2xl border border-border bg-card p-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">اسم المغسلة (يظهر في الرسائل)</span>
           <input className={input} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+        <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">رابط موقع المغسلة (Google Maps) — يُضاف إلى كل رسالة</span>
+          <input dir="ltr" className={input} placeholder="https://maps.google.com/..." value={f.map_url ?? ""} onChange={(e) => setF({ ...f, map_url: e.target.value })} /></label>
         <label className="flex items-center gap-3 sm:col-span-2 rounded-xl border border-border px-3">
           <input type="checkbox" className="w-5 h-5" checked={f.automation_on} onChange={(e) => setF({ ...f, automation_on: e.target.checked })} />
           <span className="text-sm font-semibold">تشغيل المتابعة التلقائية (التذكير والعروض)</span></label>
@@ -267,6 +271,39 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
   );
 }
 
+/** One message to every customer: it leaves a few at a time, one every two minutes, under the firewall. */
+function Broadcasts() {
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const q = useQuery({ queryKey: ["carwash-bc"], queryFn: () => api<{ broadcasts: Bc[] }>("/api/carwash/broadcasts"), refetchInterval: 30_000 });
+  const create = useMutation({
+    mutationFn: () => api("/api/carwash/broadcasts", { method: "POST", body: JSON.stringify({ text }) }),
+    onSuccess: () => { setText(""); qc.invalidateQueries({ queryKey: ["carwash-bc"] }); toast.success("بدأ الإرسال لكل الزبائن — رسالة كل دقيقتين"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const stop = useMutation({
+    mutationFn: (id: number) => api(`/api/carwash/broadcasts/${id}/stop`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["carwash-bc"] }),
+  });
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+      <div className="font-bold">رسالة لكل الزبائن</div>
+      <p className="text-xs text-muted-foreground">تُضاف تلقائياً بطاقة الولاء الخاصة بكل زبون ورابط الموقع، وسطر الإيقاف. استعمل {"{name}"} لاسم الزبون و{"{shop}"} لاسم المغسلة.</p>
+      <textarea className="w-full min-h-[120px] rounded-xl border border-border bg-input px-3 py-2 text-sm" value={text} onChange={(e) => setText(e.target.value)} placeholder="مساء الخير {name} 🌟 ..." />
+      <button disabled={!text.trim() || create.isPending} onClick={() => create.mutate()} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-sm font-bold text-primary-foreground disabled:opacity-60"><Send className="w-4 h-4" />أرسل لكل الزبائن</button>
+      {(q.data?.broadcasts ?? []).map((b) => (
+        <div key={b.id} className="rounded-xl border border-border p-3 text-sm space-y-1">
+          <div className="whitespace-pre-wrap">{b.text}</div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span>{b.active ? "يُرسل الآن" : "انتهى"}</span><span>أُرسلت {b.sent} من {b.audience}</span>{b.skipped ? <span>تخطّى {b.skipped}</span> : null}
+            {b.active && <button onClick={() => stop.mutate(b.id)} className="rounded-lg border border-border px-2 py-1">أوقف</button>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Log() {
   const lq = useQuery({ queryKey: ["carwash-log"], queryFn: () => api<any[]>("/api/carwash/messages"), refetchInterval: 30_000 });
   return (
@@ -274,7 +311,7 @@ function Log() {
       {(lq.data ?? []).map((m) => (
         <div key={m.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
           <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", m.status === "sent" ? "bg-green-500/15 text-green-600" : m.status === "failed" ? "bg-red-500/15 text-red-600" : "bg-muted text-muted-foreground")}>{STATUS_AR[m.status] ?? m.status}</span>
-          <span className="font-semibold">{KIND_AR[m.kind] ?? m.kind}</span>
+          <span className="font-semibold">{KIND_AR[m.kind] ?? (m.kind.startsWith("bc:") ? "رسالة جماعية" : m.kind)}</span>
           <span>{m.name || "—"} <span className="text-muted-foreground" dir="ltr">+{m.phone}</span></span>
           <span className="text-muted-foreground mr-auto">{new Date(m.at).toLocaleString("ar-AE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
           {m.status !== "sent" && m.detail && <p className="w-full text-xs text-muted-foreground">{m.detail}</p>}
