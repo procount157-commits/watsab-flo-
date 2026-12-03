@@ -32,7 +32,8 @@ import { isWithinSendingHours, SENDING_HOUR_START, SENDING_TZ } from "./sending-
 import { logger } from "./logger";
 import {
   RULES, LADDER, TOP_RUNG, startRung, clampRung, budgetFor, paceFor, coldWait, nextRung, tripwire, readStanding, downgrade, key9,
-  type SendKind, type Mode, type WaWarning, type Pace, type RungStats, followupWait } from "./wa-firewall-rules";
+  type SendKind, type Mode, type WaWarning, type Pace, type RungStats,
+} from "./wa-firewall-rules";
 import { everyMs } from "./org/workers";
 
 export { RULES, LADDER, TOP_RUNG, downgrade };
@@ -54,9 +55,7 @@ export const isFirewallError = (err: unknown) => msgOf(err).startsWith(FIREWALL_
 export const isFirewallRefusal = (err: unknown) => msgOf(err).startsWith(REFUSED_PREFIX);
 
 const SEND_ERR = /forbidden|not-authorized|unauthorized|rate-overlimit|\b429\b|\b403\b|spam|blocked|bad-request|not allowed/i;
-// 405 is not here: it refuses the client version (or this server), never the
-// account. Counting it froze every number for three days over our own stale version.
-const REJECTION = new Set([401, 403]);
+const REJECTION = new Set([401, 403, 405]);
 
 const dubaiDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: SENDING_TZ }).format(d);
 
@@ -146,18 +145,6 @@ async function resumePaused(userId: number, row: WaFirewall) {
   } catch (err) { logger.warn({ userId, err: msgOf(err) }, "استئناف حملات ما بعد التجميد تعذّر"); }
 }
 
-/** The owner lifts the freeze, and only the freeze: a convalescence still running goes on, and every other rule stays. */
-export async function liftNow(userId: number) {
-  const st = await state(userId);
-  if (st.manualFreeze) await setManual(userId, false);
-  if (st.mode !== "frozen") return;
-  const conv = !!st.convalescentUntil && st.convalescentUntil.getTime() > Date.now();
-  await db.update(waFirewallTable).set({ mode: conv ? "convalescent" : "normal", frozenUntil: null, reason: null, updatedAt: new Date() }).where(eq(waFirewallTable.userId, userId));
-  cache.delete(userId);
-  await event(userId, "manual_lift", "صاحب العمل رفع التجميد");
-  await resumePaused(userId, st);
-}
-
 export async function setManual(userId: number, frozen: boolean) {
   await db.update(waFirewallTable).set({ manualFreeze: frozen, updatedAt: new Date() }).where(eq(waFirewallTable.userId, userId));
   cache.delete(userId);
@@ -232,17 +219,7 @@ export async function isBlacklisted(userId: number, phone: string): Promise<bool
 
 // ── The numbers the tripwires read ────────────────────────────────
 const closes = new Map<number, number[]>();
-const unlinked = new Set<number>();
-/** The number connected: a past unlinking is over. */
-export function noteOpen(userId: number) { unlinked.delete(userId); }
-/**
- * «removed»: the phone's owner unlinked this device. That, and the 401s of the
- * retries after it, are a person's choice and not WhatsApp's verdict — no freeze.
- */
-export function noteClose(userId: number, reason: number | undefined, removed = false) {
-  if (reason === 405) return;
-  if (removed) unlinked.add(userId);
-  if (reason === 401 && unlinked.has(userId)) return;
+export function noteClose(userId: number, reason: number | undefined) {
   const ts = (closes.get(userId) ?? []).filter((t) => t > Date.now() - 3_600_000);
   ts.push(Date.now());
   closes.set(userId, ts);
@@ -266,10 +243,8 @@ export async function signals(userId: number) {
       (SELECT count(*)::int FROM mature WHERE NOT delivered) AS m20u,
       (SELECT count(*)::int FROM wa_firewall_sends WHERE user_id = ${userId} AND cold AND at > now() - interval '30 minutes') AS cold30,
       (SELECT count(*)::int FROM wa_firewall_sends WHERE user_id = ${userId} AND cold AND at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}) AS cold_today,
-      (SELECT count(*)::int FROM (
-        SELECT right(regexp_replace(phone, '[^0-9]', '', 'g'), 9) FROM unsubscribed_phones WHERE user_id = ${userId} AND created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}
-        UNION SELECT right(regexp_replace(r.phone, '[^0-9]', '', 'g'), 9) FROM campaign_button_responses r JOIN campaigns c ON c.id = r.campaign_id
-          WHERE c.user_id = ${userId} AND r.action = 'stop' AND r.created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}) o) AS optouts,
+      (SELECT count(*)::int FROM unsubscribed_phones WHERE user_id = ${userId} AND created_at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ})
+        + (SELECT count(DISTINCT r.phone)::int FROM campaign_button_responses r JOIN campaigns c ON c.id = r.campaign_id WHERE c.user_id = ${userId} AND r.action = 'stop' AND r.created_at > now() - interval '24 hours') AS optouts,
       (SELECT count(*)::int FROM cold) AS c60n,
       coalesce((SELECT extract(epoch FROM now() - min(at)) / 3600 FROM cold), 0)::float AS c60age,
       (SELECT count(DISTINCT right(regexp_replace(split_part(t.phone, ':', 1), '[^0-9]', '', 'g'), 9))::int FROM wa_thread_messages t
@@ -343,46 +318,6 @@ export interface Admission { cold: boolean; mode: Mode; interactive: boolean }
  * number's no and FirewallRefused for a person's.
  */
 export async function admit(userId: number, phone: string, kind: SendKind, info?: { running?: boolean }): Promise<Admission> {
-  if (kind !== "followup") return admitOne(userId, phone, kind, info);
-  // Follow-ups queue among themselves, so a reply never waits behind their two minutes.
-  const prev = followChains.get(userId) ?? Promise.resolve();
-  let done!: () => void;
-  const mine = new Promise<void>((r) => { done = r; });
-  followChains.set(userId, prev.then(() => mine));
-  await prev.catch(() => {});
-  try {
-    const last = lastFollow.get(userId);
-    // A photo right after its own words is the same follow-up.
-    if (!(last && last.k9 === key9(phone) && Date.now() - last.at < RULES.followupGapMs)) {
-      for (let wait = followupWait(await lastFollowAt(userId), Date.now()); wait > 0; wait = followupWait(await lastFollowAt(userId), Date.now())) {
-        await new Promise((r) => setTimeout(r, wait));
-      }
-    }
-    const a = await admitOne(userId, phone, kind, info);
-    lastFollow.set(userId, { at: last && last.k9 === key9(phone) && Date.now() - last.at < RULES.followupGapMs ? last.at : Date.now(), k9: key9(phone) });
-    return a;
-  } finally { done(); }
-}
-
-const followChains = new Map<number, Promise<unknown>>();
-const lastFollow = new Map<number, { at: number; k9: string }>();
-/** The last follow-up or cold message that left, from the table too: a restart forgets nothing. */
-async function lastFollowAt(userId: number): Promise<number | null> {
-  const r = (await db.execute<{ ms: string | null }>(sql`SELECT extract(epoch FROM max(at)) * 1000 AS ms FROM wa_firewall_sends
-    WHERE user_id = ${userId} AND (kind = 'followup' OR cold) AND at > now() - interval '10 minutes'`)).rows[0];
-  const t = Math.max(Number(r?.ms ?? 0), lastFollow.get(userId)?.at ?? 0);
-  return t || null;
-}
-
-/** The cold sends of the last hour, read from the table once after a start. */
-async function seedCold(userId: number): Promise<void> {
-  if (coldTimes.has(userId)) return;
-  const rows = (await db.execute<{ ms: string }>(sql`SELECT extract(epoch FROM at) * 1000 AS ms FROM wa_firewall_sends
-    WHERE user_id = ${userId} AND cold AND at > now() - interval '1 hour' ORDER BY at`)).rows;
-  coldTimes.set(userId, rows.map((x) => Number(x.ms)));
-}
-
-async function admitOne(userId: number, phone: string, kind: SendKind, info?: { running?: boolean }): Promise<Admission> {
   const prev = chains.get(userId) ?? Promise.resolve();
   let done!: () => void;
   const mine = new Promise<void>((r) => { done = r; });
@@ -424,7 +359,6 @@ async function admitOne(userId: number, phone: string, kind: SendKind, info?: { 
       AND at > date_trunc('day', now() AT TIME ZONE ${SENDING_TZ}) AT TIME ZONE ${SENDING_TZ}`)).rows;
     if (Number(usedToday) >= b.budget) throw new FirewallBlocked(`اكتملت ميزانية اليوم الباردة (${b.budget} — الدرجة ${b.rungSize})`);
 
-    await seedCold(userId);
     const ts = (coldTimes.get(userId) ?? []).filter((t) => t > now - 3_600_000);
     const [g0, g1] = b.pace.gapMs;
     const gap = g0 + Math.random() * (g1 - g0);

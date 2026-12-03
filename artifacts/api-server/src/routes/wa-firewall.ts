@@ -2,7 +2,7 @@
 // السلّم الآن، وقراءة كلمة واتساب عن الحساب.
 import { Router } from "express";
 import { requireAuth } from "../lib/auth";
-import { status, setManual, liftNow, setSettings, freeze, judgeLadder } from "../lib/wa-firewall";
+import { status, setManual, setSettings, freeze, judgeLadder } from "../lib/wa-firewall";
 import { fetchStanding, getStatus } from "../lib/whatsapp";
 
 const router = Router();
@@ -10,13 +10,13 @@ router.use(requireAuth);
 
 router.get("/", async (req, res) => res.json(await status(req.session.userId!)));
 
-/** The owner's own switch: freeze now, or lift any freeze, manual or automatic. */
+/** The owner's own switch: freeze now, or lift the manual freeze. An automatic freeze runs its course. */
 router.post("/freeze", async (req, res) => {
   await setManual(req.session.userId!, true);
   res.json(await status(req.session.userId!));
 });
 router.post("/lift", async (req, res) => {
-  await liftNow(req.session.userId!);
+  await setManual(req.session.userId!, false);
   res.json(await status(req.session.userId!));
 });
 /** A freeze the owner asks for with a span — after a restriction notice from WhatsApp, say. */

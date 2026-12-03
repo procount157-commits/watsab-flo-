@@ -1671,7 +1671,6 @@ export class WhatsAppInstance {
         this.awaitingRescanSince     = null;
         this.handshakeRejects        = 0;
         acceptVersion(waVersion);
-        firewall.noteOpen(this.userId);
         this.loggedOutRetries        = 0;
         this.qrCycleCount            = 0;     // ← reset QR cycle counter on successful auth
         this.consecutiveReconnectFails = 0;   // ← reset backoff counter on success
@@ -1734,8 +1733,7 @@ export class WhatsAppInstance {
         this.log.info({ reason, gen: myGen }, "Connection closed");
         // The firewall counts closes: four in half an hour while sending is a
         // restriction showing itself; 401/403 is WhatsApp saying so.
-        firewall.noteClose(this.userId, typeof reason === "number" ? reason : undefined,
-          JSON.stringify((boom as any)?.data ?? "").includes("device_removed"));
+        firewall.noteClose(this.userId, typeof reason === "number" ? reason : undefined);
 
         // ── Dead-credential breaker ───────────────────────────────
         // Two ways a session becomes unrecoverable without ever saying so:

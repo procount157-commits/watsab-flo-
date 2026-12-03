@@ -172,7 +172,7 @@ async function checkBanRisk(userId: number) {
   }
 
   // The strongest single predictor, and the one people watch least.
-  if (sent >= 30 && newOptOuts > 10 && optOutRate >= 0.03) {
+  if (sent >= 30 && optOutRate >= 0.03) {
     findings.push({ area: "ban_risk", level: optOutRate >= 0.06 ? "critical" : "warning", message: `${newOptOuts} شخصاً ألغوا الاشتراك خلال 24 ساعة (${Math.round(optOutRate * 100)}% ممن وصلتهم).`, action: "هذا أقوى مؤشر على أن القائمة غير راغبة. أوقف الحملة وراجع مصدر الأرقام — الإيقاع لن ينقذك هنا." });
   }
 

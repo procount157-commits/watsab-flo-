@@ -2,7 +2,7 @@
 // it, the pace each rung needs, the tripwires, WhatsApp's own standing, and
 // the downgrade while convalescent. No database.
 import assert from "node:assert/strict";
-import { LADDER, TOP_RUNG, RULES, startRung, budgetFor, paceFor, coldWait, followupWait, nextRung, tripwire, readStanding, downgrade, key9, type RungStats } from "../wa-firewall-rules";
+import { LADDER, TOP_RUNG, RULES, startRung, budgetFor, paceFor, coldWait, nextRung, tripwire, readStanding, downgrade, key9, type RungStats } from "../wa-firewall-rules";
 let n = 0; const ok = (c: boolean, m: string) => { assert.ok(c, m); n++; };
 
 // the ladder
@@ -43,8 +43,7 @@ ok(nextRung(3, { ...good, daysAtRung: 1 }).rung === 3, "one day is not two");
 ok(nextRung(3, { ...good, sent2d: 50 }).rung === 3, "a rung not used is not earned");
 ok(nextRung(3, { ...good, mature: { n: 60, delivered: 52 } }).rung === 3, "87% delivered: hold");
 ok(nextRung(3, { ...good, mature: { n: 60, delivered: 40 } }).rung === 2, "67% delivered: down");
-ok(nextRung(3, { ...good, optOuts: 3 }).rung === 4, "a few stops: no penalty");
-ok(nextRung(3, { ...good, optOuts: 25 }).rung === 2, "more than ten a day: down");
+ok(nextRung(3, { ...good, optOuts: 3 }).rung === 2, "2.5% stops: down");
 ok(nextRung(3, { ...good, repliers: 1 }).rung === 3, "0.8% replies: hold");
 ok(nextRung(5, { ...good, recipients: 70, repliers: 0 }).rung === 4, "seventy people and nobody answered: down");
 ok(nextRung(3, { ...good, mode: "convalescent" }).rung === 3, "no climbing in convalescence");
@@ -67,9 +66,7 @@ ok(tripwire({ ...calm, mature10: { undelivered: 4, n: 10 } })?.freezeH === 6, "f
 ok(tripwire({ ...calm, mature20: { undelivered: 10, n: 20 } })?.freezeH === 24, "half of twenty: a day");
 ok(tripwire({ ...calm, closes30Min: 4 })?.freezeH === 2, "four closes while sending: two hours");
 ok(tripwire({ ...calm, closes30Min: 4, coldLast30Min: 0 }) === null, "closes while idle are not a send problem");
-ok(followupWait(null, 0) === 0 && followupWait(1000, 61_000) === 60_000 && followupWait(1000, 121_000) === 0, "one follow-up in two minutes");
-ok(tripwire({ ...calm, optOutsToday: 10 }) === null, "ten stops: nothing");
-ok(tripwire({ ...calm, optOutsToday: 11 })?.freezeH === 24, "eleven stops: a day");
+ok(tripwire({ ...calm, optOutsToday: 3 })?.freezeH === 24, "three stops: a day");
 ok(tripwire({ ...calm, cold60: { n: 60, oldestAgeH: 70, replied: 0 } })?.freezeH === 24, "sixty cold messages and no reply: a day");
 ok(tripwire({ ...calm, cold60: { n: 60, oldestAgeH: 10, replied: 0 } }) === null, "too fresh to judge replies");
 ok(tripwire({ ...calm, any5Min: 32 }) !== null, "the 19 October burst trips");

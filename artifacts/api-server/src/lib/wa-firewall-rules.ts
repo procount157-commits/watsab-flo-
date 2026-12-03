@@ -35,8 +35,6 @@ export const RULES = {
   per10Min: { min: 2, max: 30, factor: 1.4 },
   gapMs: { min: 20_000, max: 240_000, jitter: [0.6, 1.1] as [number, number] },
   firstHour: { min: 4, max: 60, share: 0.5 },
-  /** The owner (2026-12-01): never more than one follow-up in two minutes, to anyone, warm or cold. */
-  followupGapMs: 120_000,
   warmGapMs: 6_000, warmPerHour: 60,
   /** Notifications the customer started (queue turn, order, appointment): a busy shop sends many, so their own line. */
   txGapMs: 2_000, txPerHour: 400,
@@ -45,9 +43,7 @@ export const RULES = {
   undelivered: { sample: 10, bad: 4, freezeH: 6, sample2: 20, bad2: 10, freezeH2: 24, matureMin: 15 },
   closes: { n: 4, windowMin: 30, freezeH: 2 },
   rejectionFreezeH: 72,
-  /** The owner (2026-12-01): stops cost the number nothing until more than ten in one day.
-   *  Whoever asked is still never written to again. */
-  optOuts: { over: 10, freezeH: 24 },
+  optOuts: { n: 3, rate: 0.05, minSample: 20, freezeH: 24 },
   noEngagement: { sample: 60, minAgeH: 48, freezeH: 24 },
   sendErrorFreezeH: 24,
   convalescenceDays: 14,
@@ -93,11 +89,6 @@ export function paceFor(budget: number): Pace {
   return { perHour, per10Min, gapMs: [Math.round(lo), Math.round(hi)], firstHourCap };
 }
 
-/** How long a follow-up must wait after the last one (or the last cold message). Pure. */
-export function followupWait(lastAt: number | null, now: number): number {
-  return lastAt ? Math.max(0, lastAt + RULES.followupGapMs - now) : 0;
-}
-
 /** How long a cold message must wait given what left before it. Pure. */
 export function coldWait(sentAt: number[], now: number, gapMs: number, dayStartedAt: number, pace: Pace): number {
   const last = sentAt.length ? sentAt[sentAt.length - 1]! : 0;
@@ -137,8 +128,7 @@ export function nextRung(rung: number, s: RungStats): { rung: number; why: strin
   const r = clampRung(rung);
   const d = RULES.demote, p = RULES.promote;
   const delivered = s.mature.n ? s.mature.delivered / s.mature.n : 1;
-  // Two days of numbers here, so twice the daily tolerance before stops count.
-  const optRate = s.recipients && s.optOuts > RULES.optOuts.over * 2 ? s.optOuts / s.recipients : 0;
+  const optRate = s.recipients ? s.optOuts / s.recipients : 0;
   const replyRate = s.recipients ? s.repliers / s.recipients : 0;
   const pct = (x: number) => `${Math.round(x * 100)}٪`;
   const down = (n: number, why: string) => ({ rung: clampRung(r - n), why: `نزول ${n > 1 ? `${n} درجات` : "درجة"}: ${why}` });
@@ -174,7 +164,7 @@ export function tripwire(s: {
   if (s.mature20.n >= RULES.undelivered.sample2 && s.mature20.undelivered >= RULES.undelivered.bad2) return { freezeH: RULES.undelivered.freezeH2, why: `${s.mature20.undelivered} من آخر ${s.mature20.n} رسالة لم تُسلَّم` };
   if (s.mature10.n >= RULES.undelivered.sample && s.mature10.undelivered >= RULES.undelivered.bad) return { freezeH: RULES.undelivered.freezeH, why: `${s.mature10.undelivered} من آخر ${s.mature10.n} رسائل لم تُسلَّم` };
   if (s.closes30Min >= RULES.closes.n && s.coldLast30Min > 0) return { freezeH: RULES.closes.freezeH, why: `${s.closes30Min} انقطاعات في نصف ساعة أثناء الإرسال` };
-  if (s.optOutsToday > RULES.optOuts.over) return { freezeH: RULES.optOuts.freezeH, why: `${s.optOutsToday} طلبات إيقاف اليوم` };
+  if (s.optOutsToday >= RULES.optOuts.n || (s.coldToday >= RULES.optOuts.minSample && s.optOutsToday / s.coldToday >= RULES.optOuts.rate)) return { freezeH: RULES.optOuts.freezeH, why: `${s.optOutsToday} طلبات إيقاف اليوم` };
   if (s.cold60.n >= RULES.noEngagement.sample && s.cold60.oldestAgeH >= RULES.noEngagement.minAgeH && s.cold60.replied === 0) return { freezeH: RULES.noEngagement.freezeH, why: `آخر ${s.cold60.n} رسالة باردة بلا أي رد` };
   return null;
 }

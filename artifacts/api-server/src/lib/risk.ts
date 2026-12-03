@@ -86,7 +86,7 @@ export function scoreRisk(s: RiskSignals): RiskAssessment {
 
   // Opt-outs are the strongest signal WhatsApp has of an unwanted sender and
   // the one nobody watches. 3% is worth 18 on its own; 5% is the cap.
-  if (s.sent24h >= MIN_OPTOUT_SENT && s.optOuts24h > 10 && s.optOutRate > 0) {
+  if (s.sent24h >= MIN_OPTOUT_SENT && s.optOutRate > 0) {
     score += clamp(s.optOutRate * 600, 0, CAP.optOut);
     reasons.push(`${s.optOuts24h} ألغوا الاشتراك خلال ٢٤ ساعة (${pct(s.optOutRate)} ممن وصلتهم).`);
   }
