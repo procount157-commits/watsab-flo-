@@ -284,7 +284,7 @@ function PlanPanel({ user, onSave }: { user: UserEntry; onSave: (u: Partial<User
         </p>
         <div className="flex gap-2">
           <div className="relative flex-1">
-            <input type={showPw ? "text" : "password"} value={newPw}
+            <input id={`pw-${user.id}`} type={showPw ? "text" : "password"} autoComplete="new-password" value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
               placeholder="كلمة مرور جديدة..."
               className={cn(inputCls, "pl-9")} />
@@ -1219,6 +1219,13 @@ export default function AdminPage() {
                           <p>{u.campaignsCount} حملة</p>
                           <p>{u.contactGroupsCount} قائمة</p>
                         </div>
+
+                        {/* Password: visible on every row, opens the panel at its password field */}
+                        <button onClick={() => { setExpandedId(u.id); setTimeout(() => document.getElementById(`pw-${u.id}`)?.focus(), 50); }}
+                          title="تغيير كلمة المرور"
+                          className="flex items-center gap-1 rounded-lg border border-orange-500/20 bg-orange-500/10 px-2 py-1.5 text-xs text-orange-400 hover:bg-orange-500/20 transition-colors flex-shrink-0">
+                          <KeyRound className="w-3.5 h-3.5" /><span className="hidden sm:inline">كلمة المرور</span>
+                        </button>
 
                         {/* Expand */}
                         <button onClick={() => setExpandedId(expandedId === u.id ? null : u.id)}
