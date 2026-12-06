@@ -591,6 +591,21 @@ async function welcomeText(shop: Shop, c: Customer, kind: string): Promise<strin
 // ── The ladder ──────────────────────────────────────────────────────
 
 const PER_SHOP_PER_TICK = 5;
+
+/**
+ * Owner, 2026-12-06: everyone on the list gets at least one follow-up, never in
+ * a burst. A broadcast goes a couple per pass with a pause between sends, and no
+ * customer gets a second marketing message within `restHours` of the last one
+ * (a welcome on the day of a visit is not marketing and is not held).
+ */
+export const pacing = { broadcastPerTick: 2, gapMs: [25_000, 70_000] as [number, number], restHours: 24 };
+const pause = async () => {
+  const [lo, hi] = pacing.gapMs;
+  if (hi > 0) await new Promise((r) => setTimeout(r, lo + Math.random() * (hi - lo)));
+};
+const restedSql = (now: number) => sql`NOT EXISTS (SELECT 1 FROM carwash_messages r WHERE r.customer_id = c.id AND r.status = 'sent'
+  AND r.kind NOT IN ('welcome', 'signup_welcome', 'referral_welcome', 'card')
+  AND r.at > to_timestamp(${now / 1000}) - make_interval(hours => ${pacing.restHours}))`;
 let running = false;
 
 /** One pass over every wash with the automation on. Returns how many messages went out. */
@@ -607,7 +622,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
       : sql`SELECT * FROM carwash_shops s WHERE automation_on OR EXISTS (SELECT 1 FROM carwash_broadcasts b WHERE b.user_id = s.user_id AND b.active)`)).rows;
     for (const shop of shops) {
       if (!opts.ignoreConnection && !(getStatus(shop.user_id) as { connected?: boolean })?.connected) continue;
-      if (!shop.automation_on) { sent += await runBroadcasts(shop); continue; }
+      if (!shop.automation_on) { sent += await runBroadcasts(shop, now); continue; }
       // A welcome that failed (WhatsApp was down at that moment) goes again within three days,
       // with the same coupon: the desk welcome, the QR sign-up's and the invited friend's.
       const missed = (await db.execute<{ customer_id: number; kind: string }>(sql`SELECT m.customer_id, m.kind FROM carwash_messages m
@@ -639,12 +654,13 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
         if (r === "sent") sent++;
         if (r === "blocked") break;
       }
-      const due = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE user_id = ${shop.user_id}
-          AND stage IN (0, 1, 2) ORDER BY coalesce(last_visit_at, created_at) ASC LIMIT 200`)).rows
+      const due = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers c WHERE user_id = ${shop.user_id}
+          AND stage IN (0, 1, 2) AND ${restedSql(now)} ORDER BY coalesce(last_visit_at, created_at) ASC LIMIT 200`)).rows
         .map((c) => ({ c, step: dueStep(c, shop, now) }))
         .filter((x) => x.step)
         .slice(0, PER_SHOP_PER_TICK);
-      for (const { c, step } of due) {
+      for (const [i, { c, step }] of due.entries()) {
+        if (i > 0) await pause();
         const tpl = step === "reminder" ? shop.reminder_tpl : step === "offer1" ? shop.offer1_tpl : shop.offer2_tpl;
         const offer = step === "offer1" ? shop.offer1_label : step === "offer2" ? shop.offer2_label : "";
         // The offer is a personal code, made once per step (a failed send reuses it next time).
@@ -674,7 +690,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
           if (fails >= 3) await db.execute(sql`UPDATE carwash_customers SET stage = ${STAGE.stopped} WHERE id = ${c.id}`);
         }
       }
-      sent += await runBroadcasts(shop);
+      sent += await runBroadcasts(shop, now);
     }
   } catch (err: any) {
     logger.warn({ err: String(err?.message ?? err).slice(0, 200) }, "حلقة متابعة المغسلة تعثّرت");
@@ -713,7 +729,7 @@ export async function stopBroadcast(userId: number, id: number): Promise<boolean
   return (r.rowCount ?? 0) > 0;
 }
 
-async function runBroadcasts(shop: Shop): Promise<number> {
+async function runBroadcasts(shop: Shop, now = Date.now()): Promise<number> {
   let sent = 0;
   const live = (await db.execute<Broadcast>(sql`SELECT * FROM carwash_broadcasts WHERE user_id = ${shop.user_id} AND active ORDER BY id`)).rows;
   for (const b of live) {
@@ -721,9 +737,13 @@ async function runBroadcasts(shop: Shop): Promise<number> {
     const todo = (await db.execute<Customer>(sql`SELECT c.* FROM carwash_customers c WHERE c.user_id = ${shop.user_id} AND c.stage <> ${STAGE.stopped}
         AND NOT EXISTS (SELECT 1 FROM carwash_messages m WHERE m.customer_id = c.id AND m.kind = ${kind} AND m.status IN ('sent', 'skipped'))
         AND (SELECT count(*) FROM carwash_messages m WHERE m.customer_id = c.id AND m.kind = ${kind} AND m.status = 'failed') < 3
-        ORDER BY c.id LIMIT ${PER_SHOP_PER_TICK}`)).rows;
+        ORDER BY c.id`)).rows;
     if (!todo.length) { await db.execute(sql`UPDATE carwash_broadcasts SET active = false, done_at = now() WHERE id = ${b.id}`); continue; }
-    for (const c of todo) {
+    // Someone who just had a follow-up waits for the next day; the broadcast stays open for them.
+    const rested = new Set((await db.execute<{ id: number }>(sql`SELECT c.id FROM carwash_customers c WHERE c.user_id = ${shop.user_id} AND ${restedSql(now)}`)).rows.map((r) => r.id));
+    const batch = todo.filter((c) => rested.has(c.id)).slice(0, pacing.broadcastPerTick);
+    for (const [i, c] of batch.entries()) {
+      if (i > 0) await pause();
       const text = fill(b.text, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), link: inviteUrl(c), card: cardUrl(c), visits: c.visits }) + STOP_LINE;
       const r = await deliver(shop.user_id, c, kind, text, "followup");
       if (r === "sent") sent++;

@@ -81,6 +81,7 @@ check("check-in: a bad phone is refused", await C.checkIn(shop, { phone: "abc" }
 const id = r.customer.id;
 const ago = (d: number) => sql`now() - ${`${d} days`}::interval`;
 const setVisit = async (d: number) => db.execute(sql`UPDATE carwash_customers SET last_visit_at = ${ago(d)} WHERE id = ${id}`);
+C.pacing.gapMs = [0, 0]; C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5;
 const ladder = () => C.runLadder(Date.now(), { ignoreHours: true, ignoreConnection: true, userId: 1 });
 const stage = async () => Number((await db.execute<{ stage: number }>(sql`SELECT stage FROM carwash_customers WHERE id = ${id}`)).rows[0]!.stage);
 
@@ -264,6 +265,18 @@ check("broadcast reaches every customer still on the list once; «إيقاف» i
 check("broadcast goes as a follow-up (firewall pacing), named, with card, map and stop line", bcSent.every((m) => m.kind === "followup" && m.text.includes("مغسلة التجوال لغسيل السيارات") && m.text.includes("📍 موقعنا") && m.text.includes("بطاقة الولاء") && m.text.includes("إيقاف")), bcSent[0]);
 const lb = (await C.listBroadcasts(1)).find((x: any) => x.id === bc.id);
 check("broadcast closes itself when done and counts what went", lb && !lb.active && Number(lb.sent) === bcSent.length && Number(lb.skipped) === skippedBc, lb);
+// Owner 2026-12-06: no burst, and no customer gets two marketing messages within a day.
+C.pacing.restHours = 24; C.pacing.broadcastPerTick = 2;
+const bc3 = await C.createBroadcast(1, "رسالة ثالثة {name}");
+sent.length = 0;
+await ladder();
+check("paced broadcast: someone who just had a follow-up is held for a day", sent.filter((m) => m.text.startsWith("رسالة ثالثة")).length === 0, sent.length);
+check("paced broadcast stays open for them", (await C.listBroadcasts(1)).find((x: any) => x.id === bc3.id)?.active === true);
+await C.runLadder(Date.now() + 25 * 3_600_000, { ignoreHours: true, ignoreConnection: true, userId: 1 });
+const third = sent.filter((m) => m.text.startsWith("رسالة ثالثة"));
+check("paced broadcast: a day later, at most two per pass", third.length >= 1 && third.length <= 2, third.length);
+await C.stopBroadcast(1, bc3.id);
+C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5;
 const bc2 = await C.createBroadcast(1, "ثانية");
 check("a broadcast can be stopped", (await C.stopBroadcast(1, bc2.id)) && (await C.stopBroadcast(2, bc2.id)) === false);
 let empty = ""; try { await C.createBroadcast(1, "  "); } catch (e: any) { empty = String(e.message); }
