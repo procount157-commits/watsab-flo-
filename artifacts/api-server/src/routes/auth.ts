@@ -123,6 +123,7 @@ router.post("/login", async (req, res) => {
 
   req.session.userId = user.id;
   req.session.isAdmin = user.isAdmin;
+  delete req.session.impersonatorId;
 
   // Track last login time
   db.update(usersTable).set({ lastLoginAt: new Date() }).where(eq(usersTable.id, user.id)).catch(() => {});
@@ -153,10 +154,14 @@ router.get("/direct/:token", async (req, res) => {
   if (!user) return res.status(404).json({ error: "الرابط غير صحيح أو منتهي الصلاحية" });
   if (user.status === "suspended") return res.status(403).json({ error: "هذا الحساب موقوف" });
 
+  // An admin opening a subscriber's link keeps a way back to the admin account.
+  const adminId = req.session.isAdmin ? req.session.userId : req.session.impersonatorId;
   req.session.userId  = user.id;
   req.session.isAdmin = user.isAdmin;
+  if (adminId && adminId !== user.id && !user.isAdmin) req.session.impersonatorId = adminId;
+  else delete req.session.impersonatorId;
 
-  logger.info({ userId: user.id }, "Direct token login");
+  logger.info({ userId: user.id, byAdmin: req.session.impersonatorId ?? null }, "Direct token login");
 
   res.json({ id: user.id, phone: user.phone, displayName: user.displayName, isAdmin: user.isAdmin, status: user.status });
 });
@@ -201,7 +206,23 @@ router.get("/me", requireAuth, async (req, res) => {
     req.session.isAdmin = user.isAdmin;
   }
 
-  res.json({ ...user, vertical });
+  res.json({ ...user, vertical, impersonatorId: req.session.impersonatorId ?? null });
+});
+
+// Back to the admin account after opening a subscriber through its direct link
+router.post("/return-to-admin", requireAuth, async (req, res) => {
+  const adminId = req.session.impersonatorId;
+  if (!adminId) return res.status(400).json({ error: "لست داخل حساب مشترك" });
+  const [admin] = await db.select().from(usersTable).where(eq(usersTable.id, adminId));
+  if (!admin || !admin.isAdmin || admin.status === "suspended") {
+    delete req.session.impersonatorId;
+    return res.status(403).json({ error: "حساب الأدمن غير متاح" });
+  }
+  req.session.userId = admin.id;
+  req.session.isAdmin = true;
+  delete req.session.impersonatorId;
+  logger.info({ adminId }, "Returned to admin account");
+  res.json({ success: true });
 });
 
 // ── Bootstrap admin (one-time setup, requires BOOTSTRAP_SECRET env var) ───────

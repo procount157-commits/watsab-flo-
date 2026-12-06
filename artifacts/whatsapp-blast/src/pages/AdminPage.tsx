@@ -936,6 +936,20 @@ export default function AdminPage() {
   const [actionId,   setActionId]   = useState<number | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
+  // Direct login link: reused if it exists, created once if missing.
+  const openAccount = async (u: UserEntry, how: "open" | "copy") => {
+    const win = how === "open" ? window.open("about:blank", "_blank") : null;
+    try {
+      const d = await apiFetch(`/users/${u.id}/direct-link`, { method: "POST" });
+      const url = `${window.location.origin}/login/${d.directLoginToken}`;
+      if (win) win.location.href = url;
+      else { await navigator.clipboard.writeText(url); toast.success("نُسخ رابط الدخول ✓ — سري"); }
+    } catch (e: any) {
+      win?.close();
+      toast.error(e.message || "تعذّر إنشاء الرابط");
+    }
+  };
+
   useEffect(() => {
     if (!user?.isAdmin) { navigate("/"); return; }
     load();
@@ -1207,7 +1221,11 @@ export default function AdminPage() {
                             )}
                           </div>
                           <div className="flex items-center gap-3 mt-0.5">
-                            <span className="text-xs text-muted-foreground" dir="ltr">{u.phone}</span>
+                            <button onClick={() => { navigator.clipboard.writeText(u.phone); toast.success("نُسخ اسم المستخدم ✓"); }}
+                              title="اسم المستخدم (للنسخ)"
+                              className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1" dir="ltr">
+                              {u.phone} <Copy className="w-3 h-3" />
+                            </button>
                             <span className="text-xs text-muted-foreground flex items-center gap-1">
                               <Clock className="w-3 h-3" /> {formatRelative(u.lastLoginAt)}
                             </span>
@@ -1219,6 +1237,18 @@ export default function AdminPage() {
                           <p>{u.campaignsCount} حملة</p>
                           <p>{u.contactGroupsCount} قائمة</p>
                         </div>
+
+                        {/* Open this account in a new tab / copy its direct login link */}
+                        {u.id !== user?.id && (<>
+                          <button onClick={() => openAccount(u, "open")} title="فتح الحساب في تبويب جديد"
+                            className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-sky-500/10 px-2 py-1.5 text-xs text-sky-400 hover:bg-sky-500/20 transition-colors flex-shrink-0">
+                            <Link2 className="w-3.5 h-3.5" /><span className="hidden sm:inline">فتح الحساب</span>
+                          </button>
+                          <button onClick={() => openAccount(u, "copy")} title="نسخ رابط الدخول المباشر"
+                            className="p-1.5 rounded-lg border border-sky-500/20 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20 transition-colors flex-shrink-0">
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        </>)}
 
                         {/* Password: visible on every row, opens the panel at its password field */}
                         <button onClick={() => { setExpandedId(u.id); setTimeout(() => document.getElementById(`pw-${u.id}`)?.focus(), 50); }}

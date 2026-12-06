@@ -7,6 +7,7 @@ interface AuthUser {
   vertical?: string | null;
   isAdmin: boolean;
   status: string;
+  impersonatorId?: number | null;
 }
 
 interface AuthContextType {

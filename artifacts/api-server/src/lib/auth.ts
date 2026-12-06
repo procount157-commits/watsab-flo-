@@ -4,6 +4,8 @@ declare module "express-session" {
   interface SessionData {
     userId: number;
     isAdmin: boolean;
+    /** Set when an admin opened another account through its direct link. */
+    impersonatorId?: number;
   }
 }
 

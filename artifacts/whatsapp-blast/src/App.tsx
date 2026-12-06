@@ -33,6 +33,7 @@ import Engineer from "@/pages/Engineer";
 import Review from "@/pages/Review";
 import Deals from "@/pages/Deals";
 import BookPage from "@/pages/BookPage";
+import ImpersonationBar from "@/components/ImpersonationBar";
 import CarwashLanding from "@/pages/carwash/CarwashLanding";
 import CarwashPanel from "@/pages/carwash/CarwashPanel";
 import Kiosk from "@/pages/carwash/Kiosk";
@@ -290,6 +291,7 @@ function App() {
           <WorkerBridge />
           <DocumentLanguage />
           <Router />
+          <ImpersonationBar />
           <Toaster position="top-center" richColors />
         </WouterRouter>
       </AuthProvider>

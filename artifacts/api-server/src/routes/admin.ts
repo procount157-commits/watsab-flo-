@@ -4,7 +4,7 @@ import { db, usersTable, contactGroupsTable, campaignsTable, couponsTable } from
 import { eq, desc, count, sql, and, or, isNull, gt, ne } from "drizzle-orm";
 import { requireAdmin } from "../lib/auth";
 import { logger } from "../lib/logger";
-import { randomUUID } from "crypto";
+import { randomUUID, randomBytes } from "crypto";
 import { logout as waLogout } from "../lib/whatsapp";
 import { readSettings, writeSettings } from "../lib/settings";
 
@@ -149,6 +149,21 @@ router.post("/users/:id/regenerate-token", async (req, res) => {
   await db.update(usersTable).set({ connectToken }).where(eq(usersTable.id, id));
   logger.info({ adminId: req.session.userId, targetId: id }, "Regenerated connect token");
   res.json({ connectToken });
+});
+
+// ── Direct login link: reuse the existing one, create it only if missing ──
+router.post("/users/:id/direct-link", async (req, res) => {
+  const id = parseInt(req.params.id);
+  const [user] = await db.select({ id: usersTable.id, token: usersTable.directLoginToken })
+    .from(usersTable).where(eq(usersTable.id, id));
+  if (!user) return res.status(404).json({ error: "المستخدم غير موجود" });
+  let token = user.token;
+  if (!token) {
+    token = randomBytes(32).toString("hex");
+    await db.update(usersTable).set({ directLoginToken: token }).where(eq(usersTable.id, id));
+  }
+  logger.info({ adminId: req.session.userId, targetId: id }, "Admin fetched direct login link");
+  res.json({ directLoginToken: token });
 });
 
 // ── Delete user ───────────────────────────────────────────────────

@@ -23,7 +23,7 @@ export default function DirectLoginPage() {
         if (!res.ok) throw new Error(data.error || "فشل تسجيل الدخول");
         await refresh();
         setStatus("success");
-        const dest = data.isAdmin ? "/admin" : "/";
+        const dest = data.isAdmin ? "/admin" : data.vertical === "carwash" ? "/carwash/app" : "/";
         setTimeout(() => navigate(dest), 1200);
       } catch (e: any) {
         setStatus("error");
