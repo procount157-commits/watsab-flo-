@@ -335,8 +335,53 @@ export function withFooter(text: string, shop: Pick<Shop, "map_url" | "loyalty_e
   return lines.length ? `${body}\n\n${lines.join("\n")}${tail}` : `${body}${tail}`;
 }
 
-/** One message to one customer. Never throws: the result is logged and returned. */
-async function deliver(userId: number, c: Customer, kind: string, raw: string, sendKind: "transactional" | "followup"):
+// ── The number's pace (owner, 2026-12-06) ───────────────────────────
+// Never more than two messages in any eight minutes from one wash's number, and
+// a random gap between any two, so the sends look like a person, not a burst.
+// Every message waits its turn here: welcomes, follow-ups, broadcasts, cards.
+// The window is read from the log, so a restart does not reset it.
+const turn = new Map<number, Promise<unknown>>();
+const nextAt = new Map<number, number>();
+const randGap = () => { const [lo, hi] = pacing.gapMs; return lo + Math.random() * Math.max(0, hi - lo); };
+
+/** How long this number must wait before its next message (0 = now). */
+export async function waitFor(userId: number, now = Date.now()): Promise<number> {
+  const n = Math.max(1, pacing.maxPerWindow);
+  const last = (await db.execute<{ at: string }>(sql`SELECT at FROM carwash_messages WHERE user_id = ${userId} AND status = 'sent'
+    ORDER BY at DESC LIMIT ${n}`)).rows.map((r) => new Date(r.at).getTime());
+  let w = 0;
+  if (pacing.windowMs > 0 && last.length >= n) w = Math.max(w, last[n - 1]! + pacing.windowMs - now);
+  // The random gap chosen at the last send; never shorter than the minimum, even after a restart.
+  const gapEnd = Math.max(nextAt.get(userId) ?? 0, last[0] ? last[0] + pacing.gapMs[0] : 0);
+  w = Math.max(w, gapEnd - now);
+  return Math.max(0, Math.ceil(w));
+}
+
+function inTurn<T>(userId: number, fn: () => Promise<T>): Promise<T> {
+  const prev = turn.get(userId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  turn.set(userId, run.catch(() => undefined));
+  return run;
+}
+
+/** One message to one customer. Never throws: the result is logged and returned.
+ *  `wait: false` (a button someone is waiting on) gives «blocked» instead of queueing. */
+function deliver(userId: number, c: Customer, kind: string, raw: string, sendKind: "transactional" | "followup", opts: { wait?: boolean } = {}):
+  Promise<"sent" | "refused" | "blocked" | "failed"> {
+  return inTurn(userId, async () => {
+    for (;;) {
+      const w = await waitFor(userId);
+      if (!w) break;
+      if (opts.wait === false) return "blocked" as const;
+      await new Promise((r) => setTimeout(r, Math.min(w, 60_000)));
+    }
+    const r = await deliverNow(userId, c, kind, raw, sendKind);
+    if (r === "sent") nextAt.set(userId, Date.now() + randGap());
+    return r;
+  });
+}
+
+async function deliverNow(userId: number, c: Customer, kind: string, raw: string, sendKind: "transactional" | "followup"):
   Promise<"sent" | "refused" | "blocked" | "failed"> {
   try {
     if (await isBlacklisted(userId, c.phone)) { await log(userId, c.id, kind, "skipped", "طلب الإيقاف"); return "refused"; }
@@ -644,10 +689,13 @@ const PER_SHOP_PER_TICK = 5;
  * customer gets a second marketing message within `restHours` of the last one
  * (a welcome on the day of a visit is not marketing and is not held).
  */
-export const pacing = { broadcastPerTick: 2, gapMs: [25_000, 70_000] as [number, number], restHours: 24 };
-const pause = async () => {
-  const [lo, hi] = pacing.gapMs;
-  if (hi > 0) await new Promise((r) => setTimeout(r, lo + Math.random() * (hi - lo)));
+export const pacing = {
+  broadcastPerTick: 2,
+  /** A random gap between any two messages of one number. */
+  gapMs: [90_000, 230_000] as [number, number],
+  /** At most `maxPerWindow` messages in any `windowMs`. */
+  maxPerWindow: 2, windowMs: 8 * 60_000,
+  restHours: 24,
 };
 const restedSql = (now: number, minHours = 0) => sql`NOT EXISTS (SELECT 1 FROM carwash_messages r WHERE r.customer_id = c.id AND r.status = 'sent'
   AND r.kind NOT IN ('welcome', 'signup_welcome', 'referral_welcome', 'card')
@@ -705,8 +753,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
         .map((c) => ({ c, step: dueStep(c, shop, now) }))
         .filter((x) => x.step)
         .slice(0, PER_SHOP_PER_TICK);
-      for (const [i, { c, step }] of due.entries()) {
-        if (i > 0) await pause();
+      for (const { c, step } of due) {
         const tpl = step === "reminder" ? shop.reminder_tpl : step === "offer1" ? shop.offer1_tpl : shop.offer2_tpl;
         const offer = step === "offer1" ? shop.offer1_label : step === "offer2" ? shop.offer2_label : "";
         // The offer is a personal code, made once per step (a failed send reuses it next time).
@@ -788,8 +835,7 @@ async function runBroadcasts(shop: Shop, now = Date.now()): Promise<number> {
     // Someone who just had a follow-up waits for the next day; the broadcast stays open for them.
     const rested = new Set((await db.execute<{ id: number }>(sql`SELECT c.id FROM carwash_customers c WHERE c.user_id = ${shop.user_id} AND ${restedSql(now)}`)).rows.map((r) => r.id));
     const batch = todo.filter((c) => rested.has(c.id)).slice(0, pacing.broadcastPerTick);
-    for (const [i, c] of batch.entries()) {
-      if (i > 0) await pause();
+    for (const c of batch) {
       const text = fill(b.text, { name: c.name || "عميلنا العزيز", plate: c.plate, shop: shopName(shop), link: inviteUrl(c), card: cardUrl(c), visits: c.visits }) + STOP_LINE;
       const r = await deliver(shop.user_id, c, kind, text, "followup");
       if (r === "sent") sent++;
@@ -870,7 +916,7 @@ export async function sendCard(shop: Shop, customerId: number, by: "customer" | 
   const recent = (await db.execute(sql`SELECT 1 FROM carwash_messages WHERE customer_id = ${c.id} AND kind = 'card' AND status = 'sent' AND at > now() - interval '10 minutes'`)).rows.length > 0;
   if (recent) return "recent";
   const text = fill(DEFAULT_TEMPLATES.card, { name: c.name || "عميلنا العزيز", shop: shopName(shop), card: cardUrl(c) });
-  return deliver(shop.user_id, c, "card", by === "owner" ? text + STOP_LINE : text, by === "owner" ? "followup" : "transactional");
+  return deliver(shop.user_id, c, "card", by === "owner" ? text + STOP_LINE : text, by === "owner" ? "followup" : "transactional", { wait: false });
 }
 
 /** The owner's loyalty view: tiers, the fullest cards, and the rewards. */

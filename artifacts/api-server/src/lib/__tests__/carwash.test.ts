@@ -27,6 +27,8 @@ check("085_carwash_weekly_referral.sql says what WEEKLY_SQL says", norm(file4) =
 
 const C = await import("../carwash/core");
 const { fill, cleanPhone, dueStep, offerOnVisit, STAGE } = C;
+// The number's pace is tested on its own below; the flows run without it.
+C.pacing.gapMs = [0, 0]; C.pacing.windowMs = 0; C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5;
 
 // ── pure ──
 check("fill: names and Arabic aliases", fill("أهلاً {name} {الاسم} — {plate}", { name: "سالم", plate: "A 123" }) === "أهلاً سالم سالم — A 123");
@@ -97,7 +99,6 @@ check("check-in: a bad phone is refused", await C.checkIn(shop, { phone: "abc" }
 const id = r.customer.id;
 const ago = (d: number) => sql`now() - ${`${d} days`}::interval`;
 const setVisit = async (d: number) => db.execute(sql`UPDATE carwash_customers SET last_visit_at = ${ago(d)} WHERE id = ${id}`);
-C.pacing.gapMs = [0, 0]; C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5;
 const ladder = () => C.runLadder(Date.now(), { ignoreHours: true, ignoreConnection: true, userId: 1 });
 const stage = async () => Number((await db.execute<{ stage: number }>(sql`SELECT stage FROM carwash_customers WHERE id = ${id}`)).rows[0]!.stage);
 
@@ -311,6 +312,19 @@ await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
   const firsts = (await db.execute<{ n: number }>(sql`SELECT count(DISTINCT customer_id)::int AS n FROM carwash_messages WHERE user_id = 1 AND status = 'sent' AND detail LIKE ${"%احفظ رقمنا%"}`)).rows[0]!.n;
   const twice = (await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM (SELECT customer_id FROM carwash_messages WHERE user_id = 1 AND status = 'sent' AND detail LIKE ${"%احفظ رقمنا%"} GROUP BY 1 HAVING count(*) > 1) x`)).rows[0]!.n;
   check("save-our-number: asked once per customer, never twice", Number(firsts) > 0 && Number(twice) === 0, { firsts, twice });
+}
+// ── The number's pace (owner, 2026-12-06): never more than 2 in 8 minutes, random gaps ──
+{
+  C.pacing.windowMs = 8 * 60_000;
+  const now = Date.now();
+  const w = await C.waitFor(1, now);
+  check("pace: two sent just now → the third waits about eight minutes", w > 7 * 60_000 && w <= 8 * 60_000, w);
+  check("pace: nine minutes later the number is free again", (await C.waitFor(1, now + 9 * 60_000)) === 0);
+  C.pacing.windowMs = 0;
+  C.pacing.gapMs = [90_000, 230_000];
+  const g = await C.waitFor(1, now);
+  check("pace: a random gap after the last message (at least 90 s)", g > 0, g);
+  C.pacing.gapMs = [0, 0];
 }
 // ── Referral goal (owner, 2026-12-06): every 5 friends who come and wash = a free wash ──
 {
