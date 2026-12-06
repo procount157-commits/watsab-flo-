@@ -16,6 +16,7 @@ type Shop = {
   reminder_days: number; offer1_days: number; offer2_days: number; offer1_label: string; offer2_label: string; loyalty_every: number;
   join_url: string; signup_on: boolean; signup_offer_label: string; coupon_valid_days: number;
   loyalty_reward_label: string; loyalty_reward_days: number; double_stamp_dow: number;
+  followup_dow?: number; referral_goal?: number;
   tiers_on: boolean; tier_silver: number; tier_gold: number; tier_vip: number;
   tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string; map_url: string;
 };
@@ -214,9 +215,9 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
   const input = "w-full rounded-xl border border-border bg-input px-3 py-2 text-sm";
   const steps: Array<{ key: keyof Shop; title: string; when: string; offer?: string; def: string }> = [
     { key: "welcome_tpl", title: "رسالة الترحيب", when: "فور التسجيل عند الاستقبال", def: defaults.welcome ?? "" },
-    { key: "reminder_tpl", title: "التذكير ورابط الدعوة", when: `بعد ${f.reminder_days} أيام بلا زيارة`, def: defaults.reminder ?? "" },
-    { key: "offer1_tpl", title: "العرض الأول", when: `بعد ${f.offer1_days} يوماً بلا زيارة`, offer: f.offer1_label, def: defaults.offer1 ?? "" },
-    { key: "offer2_tpl", title: "العرض الثاني", when: `بعد ${f.offer2_days} يوماً بلا زيارة`, offer: f.offer2_label, def: defaults.offer2 ?? "" },
+    { key: "reminder_tpl", title: "التذكير ورابط الدعوة", when: (f.followup_dow ?? -1) >= 0 ? `أول ${DOWS[f.followup_dow!]} بعد ${f.reminder_days} أيام بلا زيارة` : `بعد ${f.reminder_days} أيام بلا زيارة`, def: defaults.reminder ?? "" },
+    { key: "offer1_tpl", title: "المتابعة الثانية", when: (f.followup_dow ?? -1) >= 0 ? `${DOWS[f.followup_dow!]} التالي إن لم يرجع — بلا كوبون إن لم يكن فيها {code}` : `بعد ${f.offer1_days} يوماً بلا زيارة`, offer: f.offer1_label, def: defaults.offer1 ?? "" },
+    { key: "offer2_tpl", title: "المتابعة الثالثة", when: (f.followup_dow ?? -1) >= 0 ? `${DOWS[f.followup_dow!]} الذي بعده إن لم يرجع` : `بعد ${f.offer2_days} يوماً بلا زيارة`, offer: f.offer2_label, def: defaults.offer2 ?? "" },
     { key: "referral_thanks_tpl", title: "شكر من دعا صديقاً", when: "عند أول زيارة للصديق", offer: f.offer1_label, def: defaults.referralThanks ?? "" },
   ];
   return (
@@ -234,6 +235,15 @@ function Messages({ shop, defaults }: { shop: Shop; defaults: Record<string, str
           <label key={k} className="space-y-1"><span className="text-sm font-semibold">{l}</span>
             <input type="number" min={0} max={365} className={input} value={(f as any)[k]} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) } as Shop)} /></label>
         ))}
+        <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">يوم المتابعة الأسبوعية</span>
+          <select className={input} value={f.followup_dow ?? -1} onChange={(e) => setF({ ...f, followup_dow: Number(e.target.value) })}>
+            <option value={-1}>بدون — حسب الأيام</option>
+            {DOWS.map((d, i) => <option key={i} value={i}>كل {d}</option>)}
+          </select>
+          <span className="text-xs text-muted-foreground">متابعة واحدة في الأسبوع لمن لم يرجع: تذكير، ثم «اشتقنا لك»، ثم العرض</span></label>
+        <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">غسلة مجانية لكل كم صديق يصل ويغسل (0 = هدية لكل صديق)</span>
+          <input type="number" min={0} max={50} className={input} value={f.referral_goal ?? 0} onChange={(e) => setF({ ...f, referral_goal: Number(e.target.value) })} />
+          <span className="text-xs text-muted-foreground">يصل صاحب الرابط إشعار مع كل صديق: «وصل 2 من 5»</span></label>
         <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">العرض الأول (وهدية الدعوة)</span>
           <input className={input} value={f.offer1_label} onChange={(e) => setF({ ...f, offer1_label: e.target.value })} /></label>
         <label className="space-y-1 sm:col-span-2"><span className="text-sm font-semibold">العرض الثاني</span>

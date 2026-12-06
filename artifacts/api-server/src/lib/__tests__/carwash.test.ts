@@ -21,6 +21,10 @@ const { BROADCAST_SQL } = await import("../carwash/schema");
 const file3 = readFileSync(join(here, "../../../../../lib/db/migrations/084_carwash_broadcast.sql"), "utf8");
 check("084_carwash_broadcast.sql says what BROADCAST_SQL says", norm(file3) === norm(BROADCAST_SQL.join(" ")));
 
+const { WEEKLY_SQL } = await import("../carwash/schema");
+const file4 = readFileSync(join(here, "../../../../../lib/db/migrations/085_carwash_weekly_referral.sql"), "utf8");
+check("085_carwash_weekly_referral.sql says what WEEKLY_SQL says", norm(file4) === norm(WEEKLY_SQL.join(" ")));
+
 const C = await import("../carwash/core");
 const { fill, cleanPhone, dueStep, offerOnVisit, STAGE } = C;
 
@@ -39,6 +43,18 @@ check("ladder: 20% only after the reminder, at 14 days", dueStep(cust(1, 13), S,
 check("ladder: 50% at 21 days", dueStep(cust(2, 21), S, t0) === "offer2");
 check("ladder: then silence", dueStep(cust(3, 60), S, t0) === null && dueStep(cust(9, 60), S, t0) === null);
 check("ladder: a reminded customer never jumps two steps", dueStep(cust(0, 30), S, t0) === "reminder");
+// Weekly (owner, 2026-12-06): only on the chosen day, one step each week, the 20% third.
+{
+  const W = { ...S, followup_dow: 4 };
+  let thu = t0; while (C.dubaiDow(thu) !== 4) thu += 86_400_000;
+  const wed = thu - 86_400_000;
+  const at = (stage: number, days: number, now: number) => ({ stage, last_visit_at: new Date(now - days * 86_400_000), created_at: new Date(now - days * 86_400_000) });
+  check("weekly: nothing on a Wednesday", dueStep(at(0, 9, wed), W, wed) === null);
+  check("weekly: Thursday, 5+ days since the visit → the reminder", dueStep(at(0, 6, thu), W, thu) === "reminder");
+  check("weekly: Thursday, visited 2 days ago → nothing yet", dueStep(at(0, 2, thu), W, thu) === null);
+  check("weekly: next Thursday the second, the one after the third", dueStep(at(1, 13, thu), W, thu) === "offer1" && dueStep(at(2, 20, thu), W, thu) === "offer2");
+  check("weekly: then silence until the next visit", dueStep(at(3, 27, thu), W, thu) === null);
+}
 const L = { offer1_label: "خصم 20%", offer2_label: "خصم 50%", loyalty_every: 5 };
 check("desk: without a coupon, nothing from the ladder's stage", offerOnVisit({ gift: null, visits: 3 }, L) === null);
 check("desk: a gift from before the coupons still counts", offerOnVisit({ gift: "هدية", visits: 3 }, L) === "هدية");
@@ -285,6 +301,34 @@ await db.execute(sql`DELETE FROM carwash_broadcasts WHERE user_id = 1`);
 
 const st = await C.stats(1);
 check("stats count customers, visits and invites", Number(st.customers) === 10 && Number(st.referrals) === 1 && Number(st.visits_30d) >= 6, st);
+
+await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
+// ── Referral goal (owner, 2026-12-06): every 5 friends who come and wash = a free wash ──
+{
+  await C.updateShop(1, { referral_goal: 5 });
+  const shopR = await C.getShop(1);
+  const host = (await C.checkIn(shopR, { name: "ريم", phone: "0505559000" })).customer;
+  sent.length = 0;
+  for (let i = 1; i <= 6; i++) await C.joinByInvite(host.referral_code, { name: `صديق${i}`, phone: `050555910${i}` });
+  check("referral goal: signing up alone counts nothing", (await C.referralOf(shopR, host)).arrived === 0);
+  check("referral goal: the friend's own gift is the sign-up offer", sent.some((m) => m.phone === "971505559101" && m.text.includes(shopR.signup_offer_label)), sent.map((m) => m.text).slice(0, 1));
+  sent.length = 0;
+  for (let i = 1; i <= 4; i++) await C.checkIn(shopR, { phone: `050555910${i}` });
+  await new Promise((r) => setTimeout(r, 300));
+  const prog = sent.filter((m) => m.phone === "971505559000");
+  check("referral goal: the host hears each arrival — «4 من 5»", prog.length === 4 && prog.at(-1)!.text.includes("4 من 5") && prog.at(-1)!.text.includes("باقي 1"), prog.map((m) => m.text));
+  await C.checkIn(shopR, { phone: "0505559101" });
+  await new Promise((r) => setTimeout(r, 300));
+  check("referral goal: a second visit by the same friend counts nothing", (await C.referralOf(shopR, host)).arrived === 4);
+  sent.length = 0;
+  await C.checkIn(shopR, { phone: "0505559105" });
+  await new Promise((r) => setTimeout(r, 300));
+  const won = (await db.execute<{ title: string }>(sql`SELECT title FROM carwash_coupons WHERE customer_id = ${host.id} AND kind = 'referral'`)).rows;
+  check("referral goal: the 5th friend who washes → a free wash coupon, on its own", won.length === 1 && won[0]!.title === shopR.loyalty_reward_label && sent.some((m) => m.phone === "971505559000" && m.text.includes("مبروك")), { won, sent: sent.map((m) => m.text) });
+  const ro = await C.referralOf(shopR, host);
+  check("referral goal: the counter starts again", ro.arrived === 5 && ro.count === 0 && ro.left === 5 && ro.earned === 1, ro);
+  check("referral goal: the card shows the progress", (await C.cardInfo(host.card_token!))?.referral?.earned === 1);
+}
 
 await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
 await db.execute(sql`DELETE FROM carwash_messages WHERE user_id = 1`);

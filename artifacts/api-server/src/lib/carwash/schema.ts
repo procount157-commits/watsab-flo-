@@ -124,12 +124,19 @@ export const BROADCAST_SQL = [
   `CREATE INDEX IF NOT EXISTS carwash_broadcasts_user ON carwash_broadcasts (user_id, active)`,
 ];
 
+// Weekly follow-up day and the friends goal (owner, 2026-12-06).
+// 085_carwash_weekly_referral.sql runs the same text.
+export const WEEKLY_SQL = [
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS followup_dow smallint NOT NULL DEFAULT -1`,
+  `ALTER TABLE carwash_shops ADD COLUMN IF NOT EXISTS referral_goal smallint NOT NULL DEFAULT 0`,
+];
+
 let ready: Promise<boolean> | null = null;
 
 /** Once per process; a failure is not remembered, the next call tries again. */
 export function ensureCarwashTables(): Promise<boolean> {
   ready ??= (async () => {
-    for (const q of [...CARWASH_SQL, ...LOYALTY_SQL, ...BROADCAST_SQL]) await db.execute(sql.raw(q));
+    for (const q of [...CARWASH_SQL, ...LOYALTY_SQL, ...BROADCAST_SQL, ...WEEKLY_SQL]) await db.execute(sql.raw(q));
     return true;
   })().catch((e) => {
     ready = null;

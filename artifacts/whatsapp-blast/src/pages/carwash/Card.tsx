@@ -12,6 +12,7 @@ type CardInfo = {
   tiers: Array<{ key: string; label: string; at: number; perk: string }>;
   coupons: Array<{ title: string; code: string; expires: string; kind: string }>;
   invite: string;
+  referral?: { goal: number; arrived: number; count: number; left: number; earned: number; reward: string };
 };
 
 const NAVY = "#0b1f3a", AQUA = "#19b3e6";
@@ -145,6 +146,24 @@ export default function Card() {
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {d.referral && d.referral.goal > 0 && (
+          <div className="rounded-3xl bg-white p-5 shadow-xl">
+            <p className="flex items-center gap-2 font-extrabold text-slate-900"><Share2 className="w-5 h-5" />ادعُ أصدقاءك</p>
+            <p className="mt-1 text-sm text-slate-500">كل {d.referral.goal} أصدقاء يغسلون عندنا من رابطك = {d.referral.reward} لك تلقائياً</p>
+            <div className="mt-4 flex justify-center gap-2">
+              {Array.from({ length: d.referral.goal }, (_, i) => (
+                <span key={i} className="flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold"
+                  style={{ background: i < d.referral!.count ? AQUA : "#e2e8f0", color: i < d.referral!.count ? "white" : "#94a3b8" }}>
+                  {i < d.referral!.count ? "✓" : i + 1}
+                </span>
+              ))}
+            </div>
+            <p className="mt-3 text-center font-bold" style={{ color: NAVY }}>وصل {d.referral.count} من {d.referral.goal} — باقي {d.referral.left}</p>
+            {d.referral.earned > 0 && <p className="mt-1 text-center text-xs text-slate-400">ربحت من الدعوات {d.referral.earned} {d.referral.earned === 1 ? "مرة" : "مرات"}</p>}
+            <p className="mt-2 text-center text-xs text-slate-400">يُحسب الصديق حين يصل ويغسل سيارته، لا عند التسجيل فقط.</p>
           </div>
         )}
 

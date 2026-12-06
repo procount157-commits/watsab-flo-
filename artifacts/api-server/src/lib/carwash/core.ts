@@ -46,6 +46,10 @@ export const DEFAULT_TEMPLATES = {
     "أهلاً {name} 🌟\nشكراً لتسجيلك في {shop}.\nهديتك: {offer}\nكودك: {code} — صالح حتى {expires}.\nأعطِ الاستقبال رقم هاتفك عند وصولك ويُطبَّق الخصم تلقائياً.\n\n💳 بطاقة الولاء: {card}",
   card:
     "{name}، هذه بطاقة الولاء الخاصة بك في {shop} 💳\n{card}\nاحفظها: فيها نجومك وكوبوناتك ومستواك.",
+  referralProgress:
+    "{name}، صديقك {friend} وصل وغسل سيارته عندنا من رابطك ✅\nأصدقاؤك الذين وصلوا: {count} من {goal} — باقي {left} وتأخذ {reward} 🎁\nرابطك: {link}",
+  referralReward:
+    "مبروك {name} 🎉\nوصل {goal} من أصدقائك إلى {shop} من رابطك، ولك {reward} هدية منّا.\nكودك: {code} — صالح حتى {expires}.\nأعطِ الاستقبال رقم هاتفك ويُطبَّق مباشرة.\nكمّل: كل {goal} أصدقاء يغسلون عندنا = {reward} جديدة.\nرابطك: {link}",
   rewardReminder:
     "{name}، لا تنسَ هديتك 🎁\n{offer} في {shop} بانتظارك.\nكودك: {code} — ينتهي {expires}.",
 };
@@ -57,6 +61,7 @@ export type Shop = {
   offer1_label: string; offer2_label: string; loyalty_every: number;
   join_token: string | null; signup_on: boolean; signup_offer_label: string; coupon_valid_days: number;
   loyalty_reward_label: string; loyalty_reward_days: number; double_stamp_dow: number;
+  followup_dow?: number; referral_goal?: number;
   tiers_on: boolean; tier_silver: number; tier_gold: number; tier_vip: number;
   tier_silver_perk: string; tier_gold_perk: string; tier_vip_perk: string;
 };
@@ -105,6 +110,16 @@ export function dueStep(c: Pick<Customer, "stage" | "last_visit_at" | "created_a
   // Raw SQL hands timestamps back as strings; new Date takes either.
   const since = new Date(c.last_visit_at ?? c.created_at).getTime();
   const days = (now - since) / 86_400_000;
+  // Weekly (owner, 2026-12-06): one step on the chosen day each week; the ladder's
+  // rest window keeps it to one step a week.
+  const dow = (s as { followup_dow?: number }).followup_dow ?? -1;
+  if (dow >= 0) {
+    if (dubaiDow(now) !== dow) return null;
+    if (c.stage === STAGE.none) return days >= s.reminder_days ? "reminder" : null;
+    if (c.stage === STAGE.reminded) return "offer1";
+    if (c.stage === STAGE.offer1) return "offer2";
+    return null;
+  }
   if (c.stage === STAGE.none && days >= s.reminder_days) return "reminder";
   if (c.stage === STAGE.reminded && days >= s.offer1_days) return "offer1";
   if (c.stage === STAGE.offer1 && days >= s.offer2_days) return "offer2";
@@ -197,7 +212,7 @@ const EDITABLE = ["name", "automation_on", "welcome_tpl", "reminder_tpl", "offer
   "reminder_days", "offer1_days", "offer2_days", "offer1_label", "offer2_label", "loyalty_every",
   "signup_on", "signup_offer_label", "coupon_valid_days",
   "loyalty_reward_label", "loyalty_reward_days", "double_stamp_dow", "tiers_on", "tier_silver", "tier_gold", "tier_vip",
-  "tier_silver_perk", "tier_gold_perk", "tier_vip_perk", "map_url"] as const;
+  "tier_silver_perk", "tier_gold_perk", "tier_vip_perk", "map_url", "followup_dow", "referral_goal"] as const;
 
 export async function updateShop(userId: number, patch: Record<string, unknown>): Promise<Shop> {
   const cur = await getShop(userId);
@@ -206,7 +221,15 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
     if (!(k in patch)) continue;
     const v = patch[k];
     if (k === "automation_on" || k === "signup_on" || k === "tiers_on") next[k] = Boolean(v);
-    else if (k === "double_stamp_dow") {
+    else if (k === "followup_dow") {
+      const n = Math.floor(Number(v));
+      if (!(n >= -1 && n <= 6)) throw new Error("يوم المتابعة الأسبوعية غير صحيح");
+      next[k] = n;
+    } else if (k === "referral_goal") {
+      const n = Math.floor(Number(v));
+      if (!(n >= 0 && n <= 50)) throw new Error("عدد الأصدقاء للهدية بين 0 و50");
+      next[k] = n;
+    } else if (k === "double_stamp_dow") {
       const n = Math.floor(Number(v));
       if (!(n >= -1 && n <= 6)) throw new Error("يوم النجمتين غير صحيح");
       next[k] = n;
@@ -243,7 +266,8 @@ export async function updateShop(userId: number, patch: Record<string, unknown>)
     double_stamp_dow = ${next.double_stamp_dow}, tiers_on = ${next.tiers_on},
     tier_silver = ${next.tier_silver}, tier_gold = ${next.tier_gold}, tier_vip = ${next.tier_vip},
     tier_silver_perk = ${next.tier_silver_perk}, tier_gold_perk = ${next.tier_gold_perk}, tier_vip_perk = ${next.tier_vip_perk},
-    map_url = ${next.map_url ?? ""}, updated_at = now() WHERE user_id = ${userId}`);
+    map_url = ${next.map_url ?? ""}, followup_dow = ${next.followup_dow ?? -1}, referral_goal = ${next.referral_goal ?? 0},
+    updated_at = now() WHERE user_id = ${userId}`);
   return getShop(userId);
 }
 
@@ -507,6 +531,20 @@ async function rewardReferrer(shop: Shop, friend: Customer) {
   const ref = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers WHERE id = ${friend.referred_by} AND user_id = ${shop.user_id}`)).rows[0];
   await db.execute(sql`UPDATE carwash_customers SET referral_rewarded = true WHERE id = ${friend.id}`);
   if (!ref) return;
+  const goal = shop.referral_goal ?? 0;
+  if (goal > 0) {
+    // Every `goal` friends who came and washed: a free wash, on its own. Each friend counts once.
+    const n = (await referralOf(shop, ref)).arrived;
+    const vars = { name: ref.name || "عميلنا العزيز", friend: friend.name || "صديقك", shop: shopName(shop), goal, reward: shop.loyalty_reward_label, link: inviteUrl(ref) };
+    if (n > 0 && n % goal === 0) {
+      const cp = await issueCoupon(shop, ref.id, "referral", shop.loyalty_reward_label, null, shop.loyalty_reward_days);
+      await deliver(shop.user_id, ref, "referral_reward", fill(DEFAULT_TEMPLATES.referralReward, { ...vars, code: cp.code, expires: fmtDay(cp.expires_at) }) + STOP_LINE, "transactional");
+    } else {
+      const count = n % goal;
+      await deliver(shop.user_id, ref, "referral_progress", fill(DEFAULT_TEMPLATES.referralProgress, { ...vars, count, left: goal - count }) + STOP_LINE, "transactional");
+    }
+    return;
+  }
   const cp = await issueCoupon(shop, ref.id, "referral", shop.offer1_label);
   const text = fill(shop.referral_thanks_tpl, { name: ref.name || "عميلنا العزيز", friend: friend.name || "صديقك", offer: shop.offer1_label, shop: shopName(shop), plate: ref.plate, code: cp.code, expires: fmtDay(cp.expires_at) });
   await deliver(shop.user_id, ref, "referral_thanks", text + STOP_LINE, "followup");
@@ -527,8 +565,9 @@ export async function joinByInvite(code: string, input: { name?: string; phone: 
   const plate = cleanPlate(input.plate ?? "");
   const c = (await db.execute<Customer>(sql`INSERT INTO carwash_customers (user_id, name, phone, plate, referral_code, referred_by, source)
     VALUES (${ref.user_id}, ${name}, ${phone}, ${plate}, ${newCode()}, ${ref.id}, 'referral') RETURNING *`)).rows[0]!;
-  const cp = await issueCoupon(shop, c.id, "referral", shop.offer1_label);
-  const text = fill(DEFAULT_TEMPLATES.referralWelcome, { name: c.name || "عميلنا العزيز", friend: ref.name || "صديقك", shop: shopName(shop), offer: shop.offer1_label, plate: c.plate, code: cp.code, expires: fmtDay(cp.expires_at) });
+  const friendGift = (shop.referral_goal ?? 0) > 0 ? shop.signup_offer_label : shop.offer1_label;
+  const cp = await issueCoupon(shop, c.id, "referral", friendGift);
+  const text = fill(DEFAULT_TEMPLATES.referralWelcome, { name: c.name || "عميلنا العزيز", friend: ref.name || "صديقك", shop: shopName(shop), offer: friendGift, plate: c.plate, code: cp.code, expires: fmtDay(cp.expires_at) });
   void deliver(ref.user_id, c, "referral_welcome", text, "transactional");
   return { shop, customer: c, already: false };
 }
@@ -603,9 +642,9 @@ const pause = async () => {
   const [lo, hi] = pacing.gapMs;
   if (hi > 0) await new Promise((r) => setTimeout(r, lo + Math.random() * (hi - lo)));
 };
-const restedSql = (now: number) => sql`NOT EXISTS (SELECT 1 FROM carwash_messages r WHERE r.customer_id = c.id AND r.status = 'sent'
+const restedSql = (now: number, minHours = 0) => sql`NOT EXISTS (SELECT 1 FROM carwash_messages r WHERE r.customer_id = c.id AND r.status = 'sent'
   AND r.kind NOT IN ('welcome', 'signup_welcome', 'referral_welcome', 'card')
-  AND r.at > to_timestamp(${now / 1000}) - make_interval(hours => ${pacing.restHours}))`;
+  AND r.at > to_timestamp(${now / 1000}) - make_interval(hours => ${Math.max(pacing.restHours, minHours)}))`;
 let running = false;
 
 /** One pass over every wash with the automation on. Returns how many messages went out. */
@@ -655,7 +694,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
         if (r === "blocked") break;
       }
       const due = (await db.execute<Customer>(sql`SELECT * FROM carwash_customers c WHERE user_id = ${shop.user_id}
-          AND stage IN (0, 1, 2) AND ${restedSql(now)} ORDER BY coalesce(last_visit_at, created_at) ASC LIMIT 200`)).rows
+          AND stage IN (0, 1, 2) AND ${restedSql(now, (shop.followup_dow ?? -1) >= 0 ? 6 * 24 : 0)} ORDER BY coalesce(last_visit_at, created_at) ASC LIMIT 200`)).rows
         .map((c) => ({ c, step: dueStep(c, shop, now) }))
         .filter((x) => x.step)
         .slice(0, PER_SHOP_PER_TICK);
@@ -665,7 +704,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
         const offer = step === "offer1" ? shop.offer1_label : step === "offer2" ? shop.offer2_label : "";
         // The offer is a personal code, made once per step (a failed send reuses it next time).
         let cp: Coupon | null = null;
-        if (step !== "reminder") {
+        if (step !== "reminder" && tpl.includes("{code}")) {
           cp = (await db.execute<Coupon>(sql`SELECT * FROM carwash_coupons WHERE customer_id = ${c.id} AND kind = ${step}
             AND used_count = 0 AND created_at > coalesce(${c.last_visit_at}::timestamptz, ${c.created_at}::timestamptz) ORDER BY id DESC LIMIT 1`)).rows[0]
             ?? await issueCoupon(shop, c.id, step!, offer);
@@ -782,6 +821,14 @@ export async function stats(userId: number) {
 
 // ── The loyalty card ────────────────────────────────────────────────
 
+/** Friends who came and washed from this customer's link, toward the next free wash. */
+export async function referralOf(shop: Pick<Shop, "referral_goal" | "loyalty_reward_label">, c: Pick<Customer, "id">) {
+  const goal = shop.referral_goal ?? 0;
+  const n = Number((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM carwash_customers
+    WHERE referred_by = ${c.id} AND referral_rewarded`)).rows[0]?.n ?? 0);
+  return { goal, arrived: n, count: goal ? n % goal : n, left: goal ? goal - (n % goal) : 0, earned: goal ? Math.floor(n / goal) : 0, reward: shop.loyalty_reward_label };
+}
+
 /** What a customer's card page shows: theirs alone, by the card's own token. */
 export async function cardInfo(token: string) {
   await ensureCarwashTables();
@@ -805,6 +852,7 @@ export async function cardInfo(token: string) {
     ] : [],
     coupons: coupons.map((k) => ({ title: k.title, code: k.code, expires: fmtDay(k.expires_at), kind: k.kind })),
     invite: inviteUrl(c),
+    referral: await referralOf(shop, c),
   };
 }
 
