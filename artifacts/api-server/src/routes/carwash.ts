@@ -13,7 +13,7 @@ import {
   getShop, updateShop, rotateKiosk, shopByToken, checkIn, joinByInvite, inviteInfo, stats,
   createBroadcast, listBroadcasts, stopBroadcast,
   kioskUrl, inviteUrl, offerOnVisit, cleanPhone, DEFAULT_TEMPLATES,
-  shopByJoinToken, joinBySignup, joinUrl, rotateJoin, createCampaign, setCouponActive, bestCoupon, fmtDay,
+  shopByJoinToken, joinBySignup, referralOf, joinUrl, rotateJoin, createCampaign, setCouponActive, bestCoupon, fmtDay,
   loyaltyOf, cardInfo, cardUrl, sendCard, loyaltyBoard, tierOf, stampsNeeded,
 } from "../lib/carwash/core";
 
@@ -65,6 +65,31 @@ carwashPublicRouter.post("/w/kiosk/:token/lookup", async (req, res) => {
   const l = await loyaltyOf(shop, c);
   res.json({ found: true, name: c.name, plate: c.plate, visits: c.visits, offer: cp ? `${cp.title} — كود ${cp.code}` : offerOnVisit({ gift: c.gift, visits: c.visits + 1 }, shop),
     loyalty: { ...l, card: undefined } });
+});
+
+/** The counter check (owner, 2026-12-06): by phone, before the wash — free wash? coupons? who sent them? */
+carwashPublicRouter.post("/w/kiosk/:token/desk", async (req, res) => {
+  if (limited(req, "kiosk-desk", 60)) return res.status(429).json({ error: "طلبات كثيرة — انتظر دقيقة" });
+  const shop = await shopByToken(req.params.token!);
+  if (!shop) return res.status(404).json({ error: "الرابط غير صحيح أو تغيّر" });
+  const phone = cleanPhone(String(req.body?.phone ?? ""));
+  if (!phone) return res.status(400).json({ error: "اكتب رقم الهاتف كاملاً" });
+  const c = (await db.execute<any>(sql`SELECT * FROM carwash_customers WHERE user_id = ${shop.user_id} AND phone = ${phone}`)).rows[0];
+  if (!c) return res.json({ found: false, phone });
+  const coupons = (await db.execute<any>(sql`SELECT * FROM carwash_coupons WHERE customer_id = ${c.id} AND active AND used_count < max_uses
+    AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at ASC NULLS LAST, id ASC LIMIT 10`)).rows;
+  const ref = c.referred_by ? (await db.execute<any>(sql`SELECT name, phone FROM carwash_customers WHERE id = ${c.referred_by}`)).rows[0] : null;
+  const l = await loyaltyOf(shop, c);
+  const free = (t: string) => t === shop.loyalty_reward_label || /مجان/.test(t);
+  res.json({
+    found: true, name: c.name, plate: c.plate, visits: c.visits, phone,
+    referredBy: ref ? { name: ref.name || "صديق", phone: `${String(ref.phone).slice(0, 5)}•••${String(ref.phone).slice(-3)}` } : null,
+    referralCountsToday: Boolean(ref) && !c.referral_rewarded && c.visits === 0,
+    coupons: coupons.map((k: any) => ({ title: k.title, code: k.code, expires: fmtDay(k.expires_at), free: free(k.title), kind: k.kind })),
+    applies: coupons[0] ? coupons[0].title : offerOnVisit({ gift: c.gift, visits: c.visits + 1 }, shop),
+    loyalty: { on: l.on, stamps: l.stamps, needed: l.needed, left: l.left, reward: l.reward },
+    friends: await referralOf(shop, c),
+  });
 });
 
 carwashPublicRouter.post("/w/kiosk/:token/checkin", async (req, res) => {

@@ -37,6 +37,7 @@ import ImpersonationBar from "@/components/ImpersonationBar";
 import CarwashLanding from "@/pages/carwash/CarwashLanding";
 import CarwashPanel from "@/pages/carwash/CarwashPanel";
 import Kiosk from "@/pages/carwash/Kiosk";
+import Desk from "@/pages/carwash/Desk";
 import Invite from "@/pages/carwash/Invite";
 import Join from "@/pages/carwash/Join";
 import Card from "@/pages/carwash/Card";
@@ -258,6 +259,7 @@ function Router() {
       <Route path="/w/r/:code"    component={Invite} />
       <Route path="/w/j/:token"   component={Join} />
       <Route path="/w/c/:token"   component={Card} />
+      <Route path="/w/d/:token"   component={Desk} />
       <Route path="/w/:token"     component={Kiosk} />
       <Route path="/login/:token" component={DirectLoginPage} />
       <Route component={AuthenticatedRoutes} />

@@ -105,6 +105,14 @@ export default function CarwashPanel() {
               </div>
             </div>
           </div>
+          <div className="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 space-y-2">
+            <p className="text-sm font-bold text-foreground">🔎 رابط فحص الكاونتر — اكتب رقم الزبون: هل عنده غسلة مجانية؟ هل جاء من طرف صديق؟</p>
+            <code className="block truncate rounded-xl bg-muted px-3 py-2 text-sm" dir="ltr">{shop.kiosk_url.replace("/w/", "/w/d/")}</code>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => copy(shop.kiosk_url.replace("/w/", "/w/d/"))} className="flex items-center gap-1 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground"><Copy className="w-4 h-4" />نسخ</button>
+              <a href={shop.kiosk_url.replace("/w/", "/w/d/")} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-xl border border-border px-4 py-2 text-sm font-semibold"><ExternalLink className="w-4 h-4" />فتح</a>
+            </div>
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           {[
