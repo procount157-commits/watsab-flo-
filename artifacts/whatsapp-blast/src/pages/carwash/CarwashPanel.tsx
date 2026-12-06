@@ -180,6 +180,8 @@ function Customers() {
         <Search className="w-4 h-4 text-muted-foreground" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث بالاسم أو الرقم أو اللوحة" className="flex-1 bg-transparent text-sm outline-none" />
         <span className="text-xs text-muted-foreground">{cq.data?.length ?? 0}</span>
+        <a href="/api/carwash/customers.vcf" download title="ملف واحد بكل الزبائن: افتحه على جوال المغسلة فتُحفظ الأرقام كلها"
+          className="flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted whitespace-nowrap">📇 حفظ الأرقام في الجوال</a>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">

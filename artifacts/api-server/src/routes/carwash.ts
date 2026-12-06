@@ -297,6 +297,24 @@ router.get("/stats", async (req, res) => {
   res.json(await stats(req.session.userId!));
 });
 
+// Every customer as one contacts file (owner, 2026-12-06): opened on the shop's phone, all saved at once.
+router.get("/customers.vcf", async (req, res) => {
+  const userId = req.session.userId!;
+  const shop = await getShop(userId);
+  const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/([,;])/g, "\\$1").replace(/\r?\n/g, " ");
+  const rows = (await db.execute<any>(sql`SELECT name, phone, plate, visits FROM carwash_customers WHERE user_id = ${userId} ORDER BY id`)).rows;
+  const org = shop.name || "المغسلة";
+  const cards = rows.map((c: any) => {
+    const who = String(c.name || "").trim() || `زبون ${String(c.phone).slice(-4)}`;
+    const fn = c.plate ? `${who} · ${c.plate}` : who;
+    return ["BEGIN:VCARD", "VERSION:3.0", `FN:${esc(fn)}`, `N:${esc(fn)};;;;`, `ORG:${esc(org)}`,
+      `TEL;TYPE=CELL:+${String(c.phone).replace(/\D/g, "")}`, `NOTE:${esc(`زبون ${org} — ${c.visits} زيارة`)}`, "END:VCARD"].join("\r\n");
+  });
+  res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="carwash-customers.vcf"`);
+  res.send(cards.join("\r\n") + "\r\n");
+});
+
 router.get("/customers", async (req, res) => {
   const userId = req.session.userId!;
   const shop = await getShop(userId);

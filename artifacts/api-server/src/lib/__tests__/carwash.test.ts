@@ -266,6 +266,10 @@ const ft = C.withFooter("مرحبا" + C.STOP_LINE, { map_url: MAP, loyalty_ever
 check("footer: card with its rule and the map, before the stop line", ft.includes("💳 بطاقة الولاء (4 غسلات والخامسة مجاناً): ") && ft.includes("/w/c/abc123") && ft.includes(`📍 موقعنا: ${MAP}`) && ft.trimEnd().endsWith("إيقاف") && ft.indexOf("📍") < ft.indexOf("لإيقاف"), ft);
 const ft2 = C.withFooter(`أهلاً\n\n💳 بطاقة الولاء: ${C.PUBLIC_BASE}/w/c/abc123`, { map_url: MAP, loyalty_every: 5 }, { card_token: "abc123" });
 check("footer: a card already in the text is not repeated, its line gains the rule", (ft2.match(/w\/c\/abc123/g) ?? []).length === 1 && ft2.includes("بطاقة الولاء (4 غسلات والخامسة مجاناً):"), ft2);
+{
+  const sv = C.withFooter("مرحبا" + C.STOP_LINE, { map_url: "", loyalty_every: 0 }, { card_token: null }, C.saveLine("مغسلة التجوال"));
+  check("footer: the save-our-number line, before the stop line", sv.includes("📲 احفظ رقمنا باسم «مغسلة التجوال»") && sv.indexOf("📲") < sv.indexOf("لإيقاف"), sv);
+}
 check("footer: no map set, no map line", !C.withFooter("x", { map_url: "", loyalty_every: 0 }, { card_token: "z" }).includes("📍"));
 let bad = ""; try { await C.updateShop(1, { map_url: "javascript:alert(1)" }); } catch (e: any) { bad = String(e.message); }
 check("map_url must be https", /https/.test(bad), bad);
@@ -303,6 +307,11 @@ const st = await C.stats(1);
 check("stats count customers, visits and invites", Number(st.customers) === 10 && Number(st.referrals) === 1 && Number(st.visits_30d) >= 6, st);
 
 await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
+{
+  const firsts = (await db.execute<{ n: number }>(sql`SELECT count(DISTINCT customer_id)::int AS n FROM carwash_messages WHERE user_id = 1 AND status = 'sent' AND detail LIKE ${"%احفظ رقمنا%"}`)).rows[0]!.n;
+  const twice = (await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM (SELECT customer_id FROM carwash_messages WHERE user_id = 1 AND status = 'sent' AND detail LIKE ${"%احفظ رقمنا%"} GROUP BY 1 HAVING count(*) > 1) x`)).rows[0]!.n;
+  check("save-our-number: asked once per customer, never twice", Number(firsts) > 0 && Number(twice) === 0, { firsts, twice });
+}
 // ── Referral goal (owner, 2026-12-06): every 5 friends who come and wash = a free wash ──
 {
   await C.updateShop(1, { referral_goal: 5 });

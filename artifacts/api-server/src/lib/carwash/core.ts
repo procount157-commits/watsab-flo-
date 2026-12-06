@@ -315,11 +315,15 @@ export function loyaltyRule(every: number): string | null {
  * with its rule, and the wash's fixed map link — each added once, before the stop
  * line, only when the text does not already hold it. Pure.
  */
-export function withFooter(text: string, shop: Pick<Shop, "map_url" | "loyalty_every">, c: Pick<Customer, "card_token">): string {
+/** Owner, 2026-12-06: once per customer, ask them to save the number (links open, fewer reports). */
+export const saveLine = (shopName: string) => `📲 احفظ رقمنا باسم «${shopName}» عشان توصلك العروض وتفتح الروابط مباشرة.`;
+
+export function withFooter(text: string, shop: Pick<Shop, "map_url" | "loyalty_every">, c: Pick<Customer, "card_token">, save?: string): string {
   const stopAt = text.lastIndexOf(STOP_LINE.trim());
   let body = stopAt >= 0 ? text.slice(0, stopAt).trimEnd() : text.trimEnd();
   const tail = stopAt >= 0 ? STOP_LINE : "";
   const lines: string[] = [];
+  if (save && !body.includes(save)) lines.push(save);
   const rule = loyaltyRule(shop.loyalty_every);
   if (rule && c.card_token) {
     const card = cardUrl(c);
@@ -336,7 +340,10 @@ async function deliver(userId: number, c: Customer, kind: string, raw: string, s
   Promise<"sent" | "refused" | "blocked" | "failed"> {
   try {
     if (await isBlacklisted(userId, c.phone)) { await log(userId, c.id, kind, "skipped", "طلب الإيقاف"); return "refused"; }
-    const text = withFooter(raw, await getShop(userId), c);
+    const shop = await getShop(userId);
+    const asked = (await db.execute(sql`SELECT 1 FROM carwash_messages WHERE customer_id = ${c.id} AND status = 'sent'
+      AND detail LIKE ${"%احفظ رقمنا%"} LIMIT 1`)).rows.length > 0;
+    const text = withFooter(raw, shop, c, asked ? undefined : saveLine(shopName(shop)));
     await sender(userId, c.phone, text, sendKind);
     await log(userId, c.id, kind, "sent", text);
     return "sent";
