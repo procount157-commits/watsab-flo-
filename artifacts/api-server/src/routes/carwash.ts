@@ -98,7 +98,9 @@ carwashPublicRouter.post("/w/kiosk/:token/checkin", async (req, res) => {
   if (!shop) return res.status(404).json({ error: "الرابط غير صحيح أو تغيّر" });
   try {
     const r = await checkIn(shop, { name: req.body?.name, phone: String(req.body?.phone ?? ""), plate: req.body?.plate });
-    res.json({ ok: true, isNew: r.isNew, name: r.customer.name, visits: r.customer.visits, offer: r.offer, loyalty: { ...r.loyalty, card: undefined } });
+    const ref = r.customer.referred_by ? (await db.execute<any>(sql`SELECT name FROM carwash_customers WHERE id = ${r.customer.referred_by}`)).rows[0] : null;
+    res.json({ ok: true, isNew: r.isNew, name: r.customer.name, visits: r.customer.visits, offer: r.offer, loyalty: { ...r.loyalty, card: undefined },
+      referredBy: ref ? { name: ref.name || "صديق", counted: r.customer.visits === 1 } : null });
   } catch (err: any) {
     res.status(400).json({ error: String(err?.message ?? err) });
   }

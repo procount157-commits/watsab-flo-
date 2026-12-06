@@ -4,14 +4,14 @@
 // Installable from the browser (Add to Home Screen) through its own manifest.
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "wouter";
-import { CheckCircle2, Loader2, Phone, User, Car, RotateCcw, WifiOff } from "lucide-react";
+import { CheckCircle2, Loader2, Phone, User, Car, RotateCcw, WifiOff, Users } from "lucide-react";
 
 type Loyalty = {
   on: boolean; stamps: number; needed: number; left: number; reward: string; double: boolean;
   earned: { code: string; title: string; expires: string } | null;
   tier: { key: string; label: string; perk: string | null; next: { label: string; left: number } | null; upgraded: boolean };
 };
-type Done = { isNew: boolean; name: string; visits: number; offer: string | null; loyalty?: Loyalty };
+type Done = { isNew: boolean; name: string; visits: number; offer: string | null; loyalty?: Loyalty; referredBy?: { name: string; counted: boolean } | null };
 
 const NAVY = "#0b1f3a", AQUA = "#19b3e6";
 
@@ -84,7 +84,7 @@ export default function Kiosk() {
     try {
       const r = await call<Done & { ok: boolean }>(`/api/w/kiosk/${token}/checkin`, { phone, name, plate });
       setDone(r);
-      resetTimer.current = window.setTimeout(reset, r.offer || r.loyalty?.earned || r.loyalty?.tier.perk ? 12000 : 6000);
+      resetTimer.current = window.setTimeout(reset, r.offer || r.loyalty?.earned || r.loyalty?.tier.perk || r.referredBy ? 12000 : 6000);
     } catch (e: any) {
       setErr(e.message);
     } finally { setBusy(false); }
@@ -120,6 +120,12 @@ export default function Kiosk() {
                 <p className="text-3xl font-extrabold text-slate-900">تم التسجيل ✓</p>
                 <p className="mt-2 text-xl text-slate-600">{done.name || "الزبون"}</p>
               </div>
+              {done.referredBy && (
+                <div className="rounded-2xl border-2 border-sky-300 bg-sky-50 px-5 py-3">
+                  <p className="flex items-center justify-center gap-2 text-xl font-extrabold text-sky-900"><Users className="w-6 h-6" />صديق محال من {done.referredBy.name}</p>
+                  <p className="mt-1 text-sm text-sky-800">{done.referredBy.counted ? "أول غسلة له — حُسبت لصاحب الدعوة ✓ ووصله إشعار" : "حُسب لصاحب الدعوة في زيارة سابقة"}</p>
+                </div>
+              )}
               {done.loyalty?.on && (
                 <div className="rounded-2xl border-2 border-sky-200 bg-sky-50 px-5 py-4">
                   <p className="text-3xl tracking-widest" style={{ color: AQUA }}>{"★".repeat(done.loyalty.stamps)}<span className="text-slate-300">{"☆".repeat(done.loyalty.left)}</span></p>
