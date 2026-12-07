@@ -76,6 +76,16 @@ export function priceOrWeight(text: string): string | null {
   return null;
 }
 
+/** The shop has no instalments (owner, 2026-12-07): never Tabby or Tamara, never an instalment offer. «ما عندنا تقسيط» is allowed. */
+const INSTALMENT_BRAND = /(تابي|تمارا|tabby|tamara|postpay|بوست باي|كاش نو|cashew)/i;
+const INSTALMENT = /(تقسيط|تقسّط|تقسط|بالتقسيط|أقساط|اقساط|قسط|دفعات شهري|installment|instalment|pay later|ادفعي لاحق|ادفع لاحق)/i;
+const NO_INSTALMENT = /(ما\s*عندنا|ماعندنا|ما\s*في|مافي|ما\s*نوفر|لا\s*نوفر|لا\s*يوجد|ليس\s*لدينا|لا\s*تقسيط|بدون\s*تقسيط|ما\s*فيه|no\s+instal|don'?t\s+offer)/i;
+export function instalmentClaim(text: string): string | null {
+  const brand = text.match(INSTALMENT_BRAND); if (brand) return brand[0];
+  const inst = text.match(INSTALMENT); if (inst && !NO_INSTALMENT.test(text)) return inst[0];
+  return null;
+}
+
 const DISCOUNT = /(خصم|تخفيض|تنزيل|عرض خاص|offer|discount|off\b|\d+\s*(%|٪))/i;
 
 export interface Issue { code: string; note: string; fix: string }
@@ -202,6 +212,10 @@ export function checkReply(reply: string, ctx: CheckContext): CheckResult {
     if (offer.length) issues.push({ code: "offer", note: `عرض ممنوع: ${offer[0]}`, fix: "احذفي عرض الصورة الأخرى. أرسلي رابط القطعة من الموقع، وتكلّمي عن تصميمها ولمن تناسب، ثم سؤال عن المناسبة." });
   }
 
+  // Instalments the shop does not offer — Tabby, Tamara, «تقدرين تقسّطين».
+  const inst = instalmentClaim(text);
+  if (inst) issues.push({ code: "instalment", note: `ذكر تقسيط غير موجود: ${inst}`, fix: "احذفي أي ذكر للتقسيط أو تابي أو تمارا. ما عندنا تقسيط؛ إن سألت الزبونة فقولي «للأسف ما عندنا تقسيط حالياً» فقط." });
+
   // A piece we do not have, and a discount that was not permitted.
   if (ctx.catalogNames?.length) {
     const unknown = piecesNamed(text).filter((p) => !pieceKnown(p, ctx.catalogNames!));
@@ -239,7 +253,7 @@ export function checkReply(reply: string, ctx: CheckContext): CheckResult {
 
 /** Must not be sent as it is, rewritten or not. */
 export function blocksSend(r: CheckResult): boolean {
-  return r.issues.some((i) => ["placeholder", "reveal", "name", "asked", "invented-strict", "unknown-piece", "discount", "endearment", "offer", "price-weight"].includes(i.code));
+  return r.issues.some((i) => ["placeholder", "reveal", "name", "asked", "invented-strict", "unknown-piece", "discount", "endearment", "offer", "price-weight", "instalment"].includes(i.code));
 }
 
 /** Worth a rewrite: anything but a cosmetic same-opening. */
