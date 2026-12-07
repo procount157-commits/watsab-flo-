@@ -28,7 +28,7 @@ check("085_carwash_weekly_referral.sql says what WEEKLY_SQL says", norm(file4) =
 const C = await import("../carwash/core");
 const { fill, cleanPhone, dueStep, offerOnVisit, STAGE } = C;
 // The number's pace is tested on its own below; the flows run without it.
-C.pacing.gapMs = [0, 0]; C.pacing.windowMs = 0; C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5;
+C.pacing.gapMs = [0, 0]; C.pacing.windowMs = 0; C.pacing.restHours = 0; C.pacing.broadcastPerTick = 5; C.pacing.warmupMs = 0; C.pacing.dailyCaps = [10_000];
 
 // ── pure ──
 check("fill: names and Arabic aliases", fill("أهلاً {name} {الاسم} — {plate}", { name: "سالم", plate: "A 123" }) === "أهلاً سالم سالم — A 123");
@@ -325,6 +325,23 @@ await db.execute(sql`DELETE FROM carwash_coupons WHERE user_id = 1`);
   const g = await C.waitFor(1, now);
   check("pace: a random gap after the last message (at least 90 s)", g > 0, g);
   C.pacing.gapMs = [0, 0];
+}
+// ── Warm-up and the day's cap (owner, 2026-12-07) ──
+{
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS wa_session_events (id serial PRIMARY KEY, user_id integer NOT NULL, event varchar(32) NOT NULL, detail text, created_at timestamptz NOT NULL DEFAULT now())`);
+  await db.execute(sql`DELETE FROM wa_session_events WHERE user_id = 1`);
+  await db.execute(sql`INSERT INTO wa_session_events (user_id, event, detail, created_at) VALUES
+    (1, 'reconnecting', 'loggedOut attempt 1, retry in 60s', now() - interval '2 hours'),
+    (1, 'connected', '9715', now() - interval '1 hour'), (1, 'connected', '9715', now() - interval '10 minutes')`);
+  const since = await C.linkedSince(1);
+  check("warm-up: the link began at the first «connected» after the logout, not at a restart", since !== null && Math.abs(Date.now() - since - 3_600_000) < 60_000, since);
+  C.pacing.warmupMs = 3 * 3_600_000;
+  check("warm-up: no marketing in the first hours after a link", (await C.marketingAllowed(1)) === false);
+  C.pacing.warmupMs = 0; C.pacing.dailyCaps = [1];
+  check("day cap: marketing stops at the cap for the link's first day", (await C.marketingAllowed(1)) === false);
+  C.pacing.dailyCaps = [10_000];
+  check("day cap: under it, marketing may go", (await C.marketingAllowed(1)) === true);
+  await db.execute(sql`DELETE FROM wa_session_events WHERE user_id = 1`);
 }
 // ── Referral goal (owner, 2026-12-06): every 5 friends who come and wash = a free wash ──
 {

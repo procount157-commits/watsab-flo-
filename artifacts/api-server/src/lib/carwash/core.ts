@@ -344,6 +344,34 @@ const turn = new Map<number, Promise<unknown>>();
 const nextAt = new Map<number, number>();
 const randGap = () => { const [lo, hi] = pacing.gapMs; return lo + Math.random() * Math.max(0, hi - lo); };
 
+// ── Warm-up and the day's cap (owner, 2026-12-07: «حماية عالية») ─────
+// After WhatsApp logs the number out and it is linked again, no marketing for
+// the first hours, then a small daily cap that grows day by day. Welcomes to a
+// customer standing at the desk are not marketing and are only paced.
+const MARKETING_KINDS_SQL = sql`kind NOT IN ('welcome', 'signup_welcome', 'referral_welcome', 'card', 'referral_progress', 'referral_reward')`;
+
+/** When the current link began: the first «connected» after the last logout. Null if unknown. */
+export async function linkedSince(userId: number): Promise<number | null> {
+  try {
+    const r = (await db.execute<{ at: string | null }>(sql`SELECT min(created_at) AS at FROM wa_session_events
+      WHERE user_id = ${userId} AND event = 'connected' AND created_at > coalesce((SELECT max(created_at) FROM wa_session_events
+        WHERE user_id = ${userId} AND (detail LIKE 'loggedOut%' OR event = 'auto_repair')), 'epoch'::timestamptz)`)).rows[0];
+    return r?.at ? new Date(r.at).getTime() : null;
+  } catch { return null; }
+}
+
+/** Marketing may go now: past the warm-up, and under today's cap for this link's age. */
+export async function marketingAllowed(userId: number, now = Date.now()): Promise<boolean> {
+  const since = await linkedSince(userId);
+  if (since !== null && pacing.warmupMs > 0 && now - since < pacing.warmupMs) return false;
+  const age = since === null ? pacing.dailyCaps.length - 1 : Math.floor((now - since) / 86_400_000);
+  const cap = pacing.dailyCaps[Math.min(Math.max(age, 0), pacing.dailyCaps.length - 1)]!;
+  const today = Number((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM carwash_messages WHERE user_id = ${userId}
+    AND status = 'sent' AND ${MARKETING_KINDS_SQL}
+    AND at > date_trunc('day', to_timestamp(${now / 1000}) AT TIME ZONE 'Asia/Dubai') AT TIME ZONE 'Asia/Dubai'`)).rows[0]?.n ?? 0);
+  return today < cap;
+}
+
 /** How long this number must wait before its next message (0 = now). */
 export async function waitFor(userId: number, now = Date.now()): Promise<number> {
   const n = Math.max(1, pacing.maxPerWindow);
@@ -369,6 +397,8 @@ function inTurn<T>(userId: number, fn: () => Promise<T>): Promise<T> {
 function deliver(userId: number, c: Customer, kind: string, raw: string, sendKind: "transactional" | "followup", opts: { wait?: boolean } = {}):
   Promise<"sent" | "refused" | "blocked" | "failed"> {
   return inTurn(userId, async () => {
+    // Marketing waits out the warm-up after a (re)link and stays under the day's cap.
+    if (sendKind === "followup" && !(await marketingAllowed(userId))) return "blocked" as const;
     for (;;) {
       const w = await waitFor(userId);
       if (!w) break;
@@ -691,11 +721,15 @@ const PER_SHOP_PER_TICK = 5;
  */
 export const pacing = {
   broadcastPerTick: 2,
-  /** A random gap between any two messages of one number. */
-  gapMs: [90_000, 230_000] as [number, number],
+  /** A random gap between any two messages of one number: 4 to 10 minutes. */
+  gapMs: [4 * 60_000, 10 * 60_000] as [number, number],
   /** At most `maxPerWindow` messages in any `windowMs`. */
-  maxPerWindow: 2, windowMs: 8 * 60_000,
+  maxPerWindow: 2, windowMs: 20 * 60_000,
   restHours: 24,
+  /** No marketing for this long after the number is linked again. */
+  warmupMs: 3 * 3_600_000,
+  /** Marketing messages a day, by days since the link: day 1, day 2, day 3, then on. */
+  dailyCaps: [10, 20, 30, 40],
 };
 const restedSql = (now: number, minHours = 0) => sql`NOT EXISTS (SELECT 1 FROM carwash_messages r WHERE r.customer_id = c.id AND r.status = 'sent'
   AND r.kind NOT IN ('welcome', 'signup_welcome', 'referral_welcome', 'card')
@@ -721,7 +755,7 @@ export async function runLadder(now = Date.now(), opts: { ignoreHours?: boolean;
       // with the same coupon: the desk welcome, the QR sign-up's and the invited friend's.
       const missed = (await db.execute<{ customer_id: number; kind: string }>(sql`SELECT m.customer_id, m.kind FROM carwash_messages m
           WHERE m.user_id = ${shop.user_id} AND m.kind IN ('welcome', 'signup_welcome', 'referral_welcome') AND m.status = 'failed'
-            AND m.at > now() - interval '72 hours' AND m.customer_id IS NOT NULL
+            AND m.at > now() - interval '6 hours' AND m.customer_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM carwash_messages x WHERE x.customer_id = m.customer_id AND x.kind = m.kind
               AND x.status IN ('sent', 'skipped') AND x.at >= m.at)
           GROUP BY m.customer_id, m.kind HAVING count(*) < 4
@@ -849,7 +883,8 @@ async function runBroadcasts(shop: Shop, now = Date.now()): Promise<number> {
 
 export function startCarwashLoop(): void {
   const tick = () => { void runLadder(); };
-  setTimeout(tick, 60_000).unref?.();
+  // Not right after a restart: a reconnect followed by a burst looks like a bot.
+  setTimeout(tick, (10 + Math.random() * 10) * 60_000).unref?.();
   setInterval(tick, 10 * 60_000).unref?.();
 }
 
